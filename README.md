@@ -44,6 +44,15 @@ python3 -I migration/migrate.py "/path/to/Your Data.quicken2017" data/kakawdex.d
 - Amounts are stored as integer cents. Currently single-currency.
 - Scheduled reminders are not imported yet.
 
+Budgets come over separately, into a database made by the step above (start the server once first so it adds the budgets table):
+
+```bash
+python3 -I migration/import_budgets.py "/path/to/Your Data.quicken2017" data/kakawdex.db          # preview
+python3 -I migration/import_budgets.py "/path/to/Your Data.quicken2017" data/kakawdex.db --apply  # import
+```
+
+It takes each category's Quicken target for the latest month up to today (`--month YYYY-MM` to choose another). Quicken budgets a parent as the total of it and its subcategories; KakawDex budgets a parent only for spending outside its budgeted subcategories, so parents get their total minus their subcategories' budgets. The preview prints both, plus income and expense totals to compare with Quicken.
+
 Requires Python 3.9+ and nothing else.
 
 ## Running the server
