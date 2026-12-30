@@ -53,6 +53,15 @@ describe("transactions", () => {
     expect((await balances()).Checking).toBe(100_000 - 25_050);
   });
 
+  it("suggests the last category used with a payee", async () => {
+    const groceries = ctx.cat("Groceries").id;
+    await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-01-01", payee: "Corner Shop", splits: [{ amount: -100, category_id: ctx.cat("Restaurants").id }] });
+    await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-01-09", payee: "corner shop", splits: [{ amount: -900, category_id: groceries }] });
+    const { body } = await ctx.call("GET", "/payees?q=corner");
+    expect(body.payees).toHaveLength(1); // matched case-insensitively, not duplicated
+    expect(body.payees[0]).toMatchObject({ name: "Corner Shop", last_category_id: groceries, last_category: "Food & Dining:Groceries", last_amount: -900 });
+  });
+
   it("validates input", async () => {
     const r = await ctx.call("POST", "/transactions", { account_id: checking, date: "10/01/2026", splits: [] });
     expect(r.status).toBe(400);

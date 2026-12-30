@@ -210,14 +210,32 @@ export function createCategory(db: DB, input: z.infer<typeof categoryInput>) {
 }
 
 export function listPayees(db: DB, q?: string, limit = 50) {
-  return db
+  const rows = db
     .prepare(
       `SELECT p.id, p.name, count(t.id) AS usage_count, max(t.date) AS last_used
        FROM payees p LEFT JOIN transactions t ON t.payee_id = p.id
        WHERE (@q IS NULL OR p.name LIKE '%' || @q || '%')
        GROUP BY p.id ORDER BY last_used DESC NULLS LAST, p.name LIMIT @limit`,
     )
-    .all({ q: q || null, limit });
+    .all({ q: q || null, limit }) as any[];
+  // Like Quicken's memorized payees: suggest what was used last time with this payee.
+  const last = db.prepare(
+    `SELECT t.amount, s.category_id, s.transfer_account_id, (SELECT count(*) FROM splits x WHERE x.transaction_id = t.id) AS n
+     FROM transactions t JOIN splits s ON s.transaction_id = t.id
+     WHERE t.payee_id = ? ORDER BY t.date DESC, t.id DESC, s.sequence LIMIT 1`,
+  );
+  const paths = categoryPaths(db);
+  return rows.map((p) => {
+    const l = p.usage_count ? (last.get(p.id) as any) : undefined;
+    const single = l && l.n === 1;
+    return {
+      ...p,
+      last_amount: l?.amount ?? null,
+      last_category_id: single && !l.transfer_account_id ? l.category_id : null,
+      last_category: single && !l.transfer_account_id && l.category_id ? paths.get(l.category_id) ?? null : null,
+      last_transfer_account_id: single ? l.transfer_account_id : null,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
