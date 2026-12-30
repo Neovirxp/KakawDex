@@ -13,5 +13,6 @@ const payload = JSON.stringify({ kakawdex: 1, url, token: config.token });
 qrcode.generate(payload, { small: true }, (qr: string) => {
   console.log(qr);
   console.log(`Scan with KakawDex → ${url}`);
-  console.log("This QR contains your API token. Don't share screenshots of it.");
+  console.log(`On a computer (web app), paste this into the server field instead:\n${payload}\n`);
+  console.log("The QR and the line above contain your API token. Don't share them.");
 });

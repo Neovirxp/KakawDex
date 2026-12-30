@@ -43,7 +43,7 @@ export default function Setup() {
   }
 
   function onScanned(data: string) {
-    if (handled.current) return;
+    if (handled.current && scanning) return;
     handled.current = true;
     setScanning(false);
     try {
@@ -77,7 +77,15 @@ export default function Setup() {
 
         {Platform.OS !== "web" ? <Button title={t.scanQr} onPress={startScan} style={{ marginBottom: 24 }} /> : null}
 
-        <Field label={t.serverUrl} value={url} onChangeText={setUrl} placeholder="http://100.x.y.z:4600" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+        <Field
+          label={t.serverUrl}
+          value={url}
+          onChangeText={(text) => {
+            // `npm run pair` also prints the QR's contents, so a computer can paste it here instead of scanning.
+            if (text.trim().startsWith("{")) return onScanned(text.trim());
+            setUrl(text);
+          }}
+          placeholder="http://100.x.y.z:4600" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
         <Field label={t.token} value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry />
         {error ? <Text style={{ color: theme.negative, marginBottom: 12 }}>{error}</Text> : null}
         <Button title={busy ? t.connecting : t.connect} kind="secondary" loading={busy} disabled={!url || !token} onPress={() => tryConnect(url, token)} />
