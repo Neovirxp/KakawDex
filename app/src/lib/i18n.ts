@@ -111,6 +111,12 @@ const en = {
   change: "Change",
   noPayee: "(no payee)",
   transactions: "Transactions",
+  sortBy: "Sort by",
+  sortNewest: "Newest",
+  sortOldest: "Oldest",
+  sortBiggestOut: "Biggest expense",
+  sortBiggestIn: "Biggest income",
+  sortPayee: "Payee A–Z",
 };
 
 type Dict = typeof en;
@@ -226,6 +232,12 @@ const es: Dict = {
   change: "Cambio",
   noPayee: "(sin beneficiario)",
   transactions: "Transacciones",
+  sortBy: "Ordenar por",
+  sortNewest: "Más reciente",
+  sortOldest: "Más antiguo",
+  sortBiggestOut: "Mayor gasto",
+  sortBiggestIn: "Mayor ingreso",
+  sortPayee: "Beneficiario A–Z",
 };
 
 export const t: Dict = getLocales()[0]?.languageCode === "es" ? es : en;

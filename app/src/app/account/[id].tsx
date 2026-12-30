@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
 import { FabButton, STATUS_MARK } from "../../components/shared";
+import { SortBar, type TransactionSort } from "../../components/SortBar";
 import { ErrorBox, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { qs } from "../../lib/api";
@@ -21,8 +22,9 @@ export default function Register() {
 
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [sort, setSort] = useState<TransactionSort>("date_desc");
   // First page is keyed by what it depends on; "loading" is simply "the loaded key is stale".
-  const pageKey = `${accountId}|${debounced}|${dataVersion}`;
+  const pageKey = `${accountId}|${debounced}|${sort}|${dataVersion}`;
   const [page, setPage] = useState<{ key: string; rows: RegisterRow[]; cursor: string | null; error: Error | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -36,9 +38,9 @@ export default function Register() {
   const fetchPage = useCallback(
     (cursor?: string | null) =>
       api<{ items: RegisterRow[]; next_cursor: string | null }>(
-        `/transactions${qs({ account_id: accountId, q: debounced, limit: 100, cursor: cursor ?? undefined })}`,
+        `/transactions${qs({ account_id: accountId, q: debounced, sort, limit: 100, cursor: cursor ?? undefined })}`,
       ),
-    [api, accountId, debounced],
+    [api, accountId, debounced, sort],
   );
 
   useEffect(() => {
@@ -110,6 +112,7 @@ export default function Register() {
           autoCorrect={false}
           style={{ marginTop: 10, height: 40, borderRadius: 10, paddingHorizontal: 12, backgroundColor: theme.chip, color: theme.text, fontSize: 16 }}
         />
+        <SortBar value={sort} onChange={setSort} />
       </View>
       {error && !rows.length ? <ErrorBox error={error} onRetry={reload} /> : null}
       <FlatList
@@ -167,7 +170,7 @@ export default function Register() {
                 ) : null}
                 <Money cents={item.amount} style={{ fontSize: 16, fontWeight: "600" }} />
               </View>
-              {item.running_balance != null ? (
+              {item.running_balance != null && sort.startsWith("date") ? (
                 <Money cents={item.running_balance} colored={false} style={{ fontSize: 12, color: theme.muted, marginTop: 2 }} />
               ) : null}
             </View>

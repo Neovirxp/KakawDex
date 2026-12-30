@@ -207,6 +207,39 @@ describe("reports", () => {
     expect(body.items[0]).toMatchObject({ amount: -1_050, category_amount: -1_000 });
   });
 
+  it("sorts by date, amount or payee and pages through every order without gaps", async () => {
+    const acct = (await ctx.call("POST", "/accounts", { name: "Sorted", kind: "cash" })).body.id;
+    const rows = [
+      ["2026-03-01", -500, "Bravo"], ["2026-03-01", 900, "alpha"], ["2026-03-02", -50, null],
+      ["2026-02-15", -500, "Charlie"], ["2026-03-05", 100, "Alpha"], ["2026-01-20", -7_000, "bravo"],
+    ] as const;
+    for (const [date, amount, payee] of rows) await ctx.call("POST", "/transactions", { account_id: acct, date, payee, splits: [{ amount }] });
+    const all = async (sort: string) => {
+      const out: any[] = [];
+      let cursor: string | undefined;
+      do {
+        const { body } = await ctx.call("GET", `/transactions?account_id=${acct}&limit=2&sort=${sort}${cursor ? `&cursor=${cursor}` : ""}`);
+        out.push(...body.items);
+        cursor = body.next_cursor ?? undefined;
+      } while (cursor);
+      return out;
+    };
+    const dates = (await all("date_desc")).map((r) => r.date);
+    expect(dates).toEqual(["2026-03-05", "2026-03-02", "2026-03-01", "2026-03-01", "2026-02-15", "2026-01-20"]);
+    expect((await all("date_asc")).map((r) => r.date)).toEqual([...dates].reverse());
+    expect((await all("amount_desc")).map((r) => r.amount)).toEqual([900, 100, -50, -500, -500, -7_000]);
+    expect((await all("amount_asc")).map((r) => r.amount)).toEqual([-7_000, -500, -500, -50, 100, 900]);
+    const payees = (await all("payee_asc")).map((r) => r.payee ?? "");
+    expect(payees.slice(0, 5).map((p) => p.toLowerCase())).toEqual(["alpha", "alpha", "bravo", "bravo", "charlie"]);
+    expect(payees[5]).toBe(""); // no payee goes last
+    // each order returns every transaction exactly once
+    for (const sort of ["date_desc", "date_asc", "amount_desc", "amount_asc", "payee_asc"]) {
+      expect(new Set((await all(sort)).map((r) => r.id)).size).toBe(6);
+    }
+    // a date cursor is rejected under an offset order
+    expect((await ctx.call("GET", `/transactions?account_id=${acct}&sort=amount_asc&cursor=2026-03-01_5`)).status).toBe(400);
+  });
+
   it("totals spending by payee", async () => {
     await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-01-08", payee: "Market", splits: [{ amount: -1_000, category_id: ctx.cat("Groceries").id }] });
     await ctx.call("POST", "/transactions", { account_id: card, date: "2026-01-09", payee: "market", splits: [{ amount: -500, category_id: ctx.cat("Groceries").id }] });

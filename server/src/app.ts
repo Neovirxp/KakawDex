@@ -24,6 +24,7 @@ import {
   mergeCategory,
   mergeInput,
   setTransactionStatus,
+  TRANSACTION_SORTS,
   transactionInput,
   updateAccount,
   updateCategory,
@@ -118,11 +119,11 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
         q: z.string().max(200).optional(),
         status: z.enum(["uncleared", "cleared", "reconciled"]).optional(),
         limit: z.coerce.number().int().min(1).max(500).optional(),
-        cursor: z.string().regex(/^\d{4}-\d{2}-\d{2}_\d+$/).optional(),
+        sort: z.enum(TRANSACTION_SORTS).optional(),
+        cursor: z.string().regex(/^(\d{4}-\d{2}-\d{2}_\d+|o\d+)$/).optional(),
       })
       .parse(req.query);
-    const before = q.cursor ? { date: q.cursor.split("_")[0], id: Number(q.cursor.split("_")[1]) } : undefined;
-    return listTransactions(db, { ...q, before });
+    return listTransactions(db, q);
   });
   app.get("/transactions/:id", async (req, reply) => {
     const tx = getTransaction(db, idParam.parse(req.params).id);

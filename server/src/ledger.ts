@@ -365,8 +365,21 @@ export interface ListFilters {
   payee_id?: number;
   status?: string;
   limit?: number;
-  before?: { date: string; id: number };
+  sort?: TransactionSort;
+  /** opaque: "YYYY-MM-DD_id" for date sorts, "o<offset>" for the others */
+  cursor?: string;
 }
+
+export const TRANSACTION_SORTS = ["date_desc", "date_asc", "amount_desc", "amount_asc", "payee_asc"] as const;
+export type TransactionSort = (typeof TRANSACTION_SORTS)[number];
+
+const SORT_SQL: Record<TransactionSort, string> = {
+  date_desc: "t.date DESC, t.id DESC",
+  date_asc: "t.date ASC, t.id ASC",
+  amount_desc: "t.amount DESC, t.date DESC, t.id DESC",
+  amount_asc: "t.amount ASC, t.date DESC, t.id DESC",
+  payee_asc: "coalesce(p.name, '') = '' ASC, p.name COLLATE NOCASE ASC, t.date DESC, t.id DESC",
+};
 
 export function listTransactions(db: DB, f: ListFilters) {
   const limit = Math.min(Math.max(f.limit ?? 100, 1), 500);
@@ -393,11 +406,21 @@ export function listTransactions(db: DB, f: ListFilters) {
       SELECT id FROM sub))`);
     params.category_id = f.category_id;
   }
-  if (f.before) {
-    where.push("(t.date < @bdate OR (t.date = @bdate AND t.id < @bid))");
-    params.bdate = f.before.date;
-    params.bid = f.before.id;
+  const sort = f.sort ?? "date_desc";
+  const byDate = sort === "date_desc" || sort === "date_asc";
+  let offset = 0;
+  if (f.cursor) {
+    // Date orders page by key (stable while you add transactions); the others by offset.
+    const key = /^(\d{4}-\d{2}-\d{2})_(\d+)$/.exec(f.cursor);
+    const off = /^o(\d+)$/.exec(f.cursor);
+    if (byDate && key) {
+      where.push(sort === "date_desc" ? "(t.date < @bdate OR (t.date = @bdate AND t.id < @bid))" : "(t.date > @bdate OR (t.date = @bdate AND t.id > @bid))");
+      params.bdate = key[1];
+      params.bid = Number(key[2]);
+    } else if (!byDate && off) offset = Number(off[1]);
+    else throw new HttpError(400, "cursor does not match the sort order");
   }
+  params.offset = offset;
   // Running balance only makes sense inside a single account's register.
   const running = f.account_id
     ? "(SELECT sum(amount) FROM transactions r WHERE r.account_id = t.account_id AND (r.date < t.date OR (r.date = t.date AND r.id <= t.id)))"
@@ -418,7 +441,7 @@ export function listTransactions(db: DB, f: ListFilters) {
                  WHERE s.transaction_id = t.id ORDER BY s.sequence, s.id LIMIT 1) AS first_transfer_account
        FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN payees p ON p.id = t.payee_id
        ${where.length ? "WHERE " + where.join(" AND ") : ""}
-       ORDER BY t.date DESC, t.id DESC LIMIT @limit`,
+       ORDER BY ${SORT_SQL[sort]} LIMIT @limit OFFSET @offset`,
     )
     .all(params) as any[];
   const paths = categoryPaths(db);
@@ -437,7 +460,8 @@ export function listTransactions(db: DB, f: ListFilters) {
             : null,
   }));
   const last = items[items.length - 1];
-  return { items, next_cursor: items.length === limit && last ? `${last.date}_${last.id}` : null };
+  const next = items.length === limit && last ? (byDate ? `${last.date}_${last.id}` : `o${offset + limit}`) : null;
+  return { items, next_cursor: next };
 }
 
 function insertSplitsWithMirrors(db: DB, txId: number, input: TransactionInput, payeeId: number | null) {
