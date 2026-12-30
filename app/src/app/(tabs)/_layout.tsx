@@ -4,6 +4,7 @@ import { Text, type ColorValue } from "react-native";
 import { useApp, useFetch } from "../../lib/app-context";
 import type { Schedule } from "../../lib/types";
 import { t } from "../../lib/i18n";
+import { useDesktop } from "../../lib/desktop";
 import { useTheme } from "../../lib/theme";
 
 // Plain-text glyphs keep the app free of icon-font dependencies.
@@ -16,6 +17,7 @@ function icon(glyph: string) {
 export default function TabsLayout() {
   const { ready, config } = useApp();
   const theme = useTheme();
+  const desktop = useDesktop();
   const schedules = useFetch<{ schedules: Schedule[] }>(config ? "/schedules" : null);
   const pending = schedules.data?.schedules.filter((s) => s.status === "overdue" || s.status === "due").length ?? 0;
   if (!ready) return null;
@@ -25,11 +27,12 @@ export default function TabsLayout() {
       screenOptions={{
         tabBarActiveTintColor: theme.brand,
         tabBarInactiveTintColor: theme.muted,
-        tabBarStyle: { backgroundColor: theme.card, borderTopColor: theme.border },
+        // On desktop the sidebar is the navigation.
+        tabBarStyle: desktop ? { display: "none" } : { backgroundColor: theme.card, borderTopColor: theme.border },
         headerStyle: { backgroundColor: theme.bg },
         headerTitleStyle: { color: theme.text },
         headerShadowVisible: false,
-        sceneStyle: { backgroundColor: theme.bg },
+        sceneStyle: desktop ? { backgroundColor: theme.bg, width: "100%", maxWidth: 900, alignSelf: "center" } : { backgroundColor: theme.bg },
       }}
     >
       <Tabs.Screen name="index" options={{ title: t.budget, tabBarIcon: icon("◔") }} />

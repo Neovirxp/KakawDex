@@ -130,6 +130,17 @@ self-contained SQLite file. Only files named like that are ever pruned.
 To restore: stop the server, copy the backup over `data/kakawdex.db` (remove any
 `kakawdex.db-wal` / `kakawdex.db-shm` next to it), and start the server again.
 
+## Desktop (web)
+
+The server also serves the app as a web page, with a desktop layout in wide windows: a Quicken-style sidebar (sections, accounts by group with balances, net worth) and the register as a table (status, date, number, payee, category, memo, payment, deposit, balance; click a column to sort, the status cell to mark cleared).
+
+```bash
+cd server
+npm run build:web     # builds app/dist; the server picks it up without a restart
+```
+
+Then open `http://<KAKAWDEX_HOST>:<KAKAWDEX_PORT>` in a browser. The server address is filled in; paste the token, or the line `npm run pair` prints. The page itself is public, the data still needs the token. Set `KAKAWDEX_WEB_DIR` to serve a build from elsewhere, or to an empty value to turn this off.
+
 ## Running the app
 
 Requires Node.js 22.13+ (see `.nvmrc`) and the **Expo Go** app on your phone (iOS or Android).

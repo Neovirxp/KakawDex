@@ -1,9 +1,11 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { RegisterHeader, RegisterTableRow } from "../../components/RegisterTable";
 import { FabButton, STATUS_MARK } from "../../components/shared";
 import { SortBar, type TransactionSort } from "../../components/SortBar";
-import { ErrorBox, Money } from "../../components/ui";
+import { Button, ErrorBox, Money } from "../../components/ui";
+import { useDesktop } from "../../lib/desktop";
 import { useApp, useFetch } from "../../lib/app-context";
 import { qs } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -16,6 +18,7 @@ export default function Register() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const accountId = Number(id);
   const theme = useTheme();
+  const desktop = useDesktop();
   const { api, dataVersion, invalidate, queue } = useApp();
   const { data: accountsData } = useFetch<{ accounts: Account[] }>("/accounts");
   const account = accountsData?.accounts.find((a) => a.id === accountId);
@@ -88,10 +91,35 @@ export default function Register() {
     }
   }
 
+  const openTx = (row: RegisterRow) => router.push({ pathname: "/transaction/edit", params: { id: String(row.id) } });
+  const newTx = () => router.push({ pathname: "/transaction/edit", params: { account_id: String(accountId) } });
+  const showBalance = sort.startsWith("date");
+
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: account?.name ?? name ?? "" }} />
-      <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+      {desktop ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 16, paddingBottom: 10 }}>
+          {account ? (
+            <View>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>{t.colBalance}</Text>
+              <Money cents={account.balance} colored={false} style={{ fontSize: 24, fontWeight: "800", color: theme.text }} />
+            </View>
+          ) : null}
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t.search}
+            placeholderTextColor={theme.muted}
+            autoCorrect={false}
+            style={{ flex: 1, maxWidth: 360, height: 36, borderRadius: 8, paddingHorizontal: 12, backgroundColor: theme.chip, color: theme.text, fontSize: 14 }}
+          />
+          <View style={{ flex: 1 }} />
+          <Button title={`+ ${t.newTransaction}`} onPress={newTx} style={{ paddingHorizontal: 18, height: 38 }} />
+        </View>
+      ) : null}
+      {desktop ? <RegisterHeader sort={sort} onSort={setSort} showBalance={showBalance} /> : null}
+      <View style={{ paddingHorizontal: 16, paddingBottom: 8, display: desktop ? "none" : "flex" }}>
         {account ? (
           <>
             <Money cents={account.balance} colored={false} style={{ fontSize: 30, fontWeight: "800", color: theme.text }} />
@@ -142,9 +170,12 @@ export default function Register() {
           loading ? <ActivityIndicator style={{ margin: 32 }} color={theme.brand} /> : <Text style={{ color: theme.muted, textAlign: "center", margin: 32 }}>{t.noTransactions}</Text>
         }
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ margin: 16 }} color={theme.brand} /> : <View style={{ height: 100 }} />}
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) =>
+          desktop ? (
+            <RegisterTableRow row={item} index={index} showBalance={showBalance} onOpen={() => openTx(item)} onToggleStatus={() => toggleCleared(item)} />
+          ) : (
           <Pressable
-            onPress={() => router.push({ pathname: "/transaction/edit", params: { id: String(item.id) } })}
+            onPress={() => openTx(item)}
             onLongPress={() => toggleCleared(item)}
             style={({ pressed }) => ({
               flexDirection: "row",
@@ -175,9 +206,10 @@ export default function Register() {
               ) : null}
             </View>
           </Pressable>
-        )}
+          )
+        }
       />
-      <FabButton onPress={() => router.push({ pathname: "/transaction/edit", params: { account_id: String(accountId) } })} />
+      {desktop ? null : <FabButton onPress={newTx} />}
     </View>
   );
 }

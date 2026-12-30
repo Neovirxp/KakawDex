@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
+import fs from "node:fs";
+import path from "node:path";
 import { z, ZodError } from "zod";
 import type { Config } from "./config.js";
 import type { DB } from "./db.js";
@@ -30,7 +33,6 @@ import {
   updateCategory,
   updateTransaction,
 } from "./ledger.js";
-import path from "node:path";
 import { backupNow, listBackups } from "./backup.js";
 import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
@@ -53,7 +55,24 @@ function tokenMatches(header: string | undefined, token: string): boolean {
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
-export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> & Partial<Pick<Config, "backup">>, opts: { logger?: boolean } = {}): FastifyInstance {
+/** The file under root that a URL path names, if it exists (never outside root). */
+function webFile(root: string, urlPath: string): string | null {
+  let rel: string;
+  try {
+    rel = decodeURIComponent(urlPath);
+  } catch {
+    return null;
+  }
+  const file = path.resolve(root, `.${rel}`);
+  if (!file.startsWith(root + path.sep)) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> & Partial<Pick<Config, "backup" | "webDir">>, opts: { logger?: boolean } = {}): FastifyInstance {
   const app = Fastify({
     logger: opts.logger ? { redact: ["req.headers.authorization"] } : false,
     bodyLimit: 1024 * 1024,
@@ -68,8 +87,22 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
     });
   }
 
+  // The web app (desktop version) is served from the same origin, so it needs no CORS. Its files are
+  // public (the data still needs the token). A browser navigating to an app route such as /accounts
+  // gets index.html; the same path called by the app with its token reaches the API.
+  // Files are looked up per request, so rebuilding the app (npm run build:web) needs no restart.
+  const webDir = config.webDir ? path.resolve(config.webDir) : null;
+  if (webDir && fs.existsSync(webDir)) app.register(fastifyStatic, { root: webDir, index: false });
+  const isPage = (req: { method: string; headers: Record<string, unknown> }) =>
+    (req.method === "GET" || req.method === "HEAD") && !req.headers.authorization && String(req.headers.accept ?? "").includes("text/html");
+
   app.addHook("onRequest", async (req, reply) => {
     if (req.method === "OPTIONS" || req.url === "/health") return;
+    if (webDir && fs.existsSync(path.join(webDir, "index.html"))) {
+      const urlPath = req.url.split("?")[0];
+      if ((req.method === "GET" || req.method === "HEAD") && urlPath !== "/" && webFile(webDir, urlPath)) return;
+      if (isPage(req)) return reply.type("text/html; charset=utf-8").header("Cache-Control", "no-cache").send(fs.createReadStream(path.join(webDir, "index.html")));
+    }
     if (!tokenMatches(req.headers.authorization, config.token)) {
       return reply.code(401).send({ error: "unauthorized" });
     }

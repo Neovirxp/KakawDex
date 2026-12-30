@@ -11,7 +11,8 @@ import { useTheme } from "../lib/theme";
 export default function Setup() {
   const { config, connect } = useApp();
   const theme = useTheme();
-  const [url, setUrl] = useState("");
+  // Served by the KakawDex server itself (desktop web), the API is this page's own address.
+  const [url, setUrl] = useState(() => (Platform.OS === "web" && typeof window !== "undefined" && !/:(8081|19006)$/.test(window.location.host) ? window.location.origin : ""));
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

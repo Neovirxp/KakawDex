@@ -11,6 +11,8 @@ export interface Config {
   token: string;
   dbPath: string;
   corsOrigins: string[];
+  /** Folder with the app's web build (npm run build:web); served at / when it exists. */
+  webDir: string | null;
   backup: { dir: string | null; keep: number; everyHours: number };
 }
 
@@ -41,6 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
+    webDir: env.KAKAWDEX_WEB_DIR === "" ? null : path.resolve(REPO_ROOT, env.KAKAWDEX_WEB_DIR ?? "app/dist"),
     backup: {
       // "~/..." is allowed so the folder can point into Dropbox without hard-coding a home path.
       dir: backupDir ? path.resolve(REPO_ROOT, backupDir.replace(/^~(?=$|\/)/, os.homedir())) : null,

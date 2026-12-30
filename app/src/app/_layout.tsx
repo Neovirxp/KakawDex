@@ -1,13 +1,19 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useColorScheme } from "react-native";
-import { AppProvider } from "../lib/app-context";
+import { useColorScheme, View } from "react-native";
+import { Sidebar } from "../components/Sidebar";
+import { useDesktop } from "../lib/desktop";
+import { AppProvider, useApp } from "../lib/app-context";
 import { LockProvider } from "../lib/lock";
 import { t } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 
 function RootStack() {
   const theme = useTheme();
+  const desktop = useDesktop();
+  const { config } = useApp();
+  // Desktop forms and lists read better at a comfortable width; the register uses the whole window.
+  const narrow = desktop ? { contentStyle: { backgroundColor: theme.bg, width: "100%" as const, maxWidth: 900, alignSelf: "center" as const } } : {};
   const scheme = useColorScheme();
   // The navigation library has its own theme (headers, back button, modals); keep it in step with ours.
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
@@ -18,6 +24,9 @@ function RootStack() {
   return (
     <ThemeProvider value={navTheme}>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
+      {desktop && config ? <Sidebar /> : null}
+      <View style={{ flex: 1 }}>
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.bg },
@@ -30,14 +39,16 @@ function RootStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t.accounts }} />
         <Stack.Screen name="setup" options={{ title: "KakawDex", headerBackVisible: false, gestureEnabled: false }} />
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
-        <Stack.Screen name="report/[kind]" options={{ title: t.reports }} />
-        <Stack.Screen name="report/transactions" options={{ title: t.transactions }} />
-        <Stack.Screen name="manage/accounts" options={{ title: t.manageAccounts }} />
-        <Stack.Screen name="manage/account" options={{ title: t.editAccount }} />
-        <Stack.Screen name="manage/categories" options={{ title: t.manageCategories }} />
-        <Stack.Screen name="manage/category" options={{ title: t.editCategory }} />
-        <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction }} />
+        <Stack.Screen name="report/[kind]" options={{ ...narrow, title: t.reports }} />
+        <Stack.Screen name="report/transactions" options={{ ...narrow, title: t.transactions }} />
+        <Stack.Screen name="manage/accounts" options={{ ...narrow, title: t.manageAccounts }} />
+        <Stack.Screen name="manage/account" options={{ ...narrow, title: t.editAccount }} />
+        <Stack.Screen name="manage/categories" options={{ ...narrow, title: t.manageCategories }} />
+        <Stack.Screen name="manage/category" options={{ ...narrow, title: t.editCategory }} />
+        <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction, ...narrow }} />
       </Stack>
+      </View>
+      </View>
     </ThemeProvider>
   );
 }

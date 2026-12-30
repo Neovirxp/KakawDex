@@ -299,12 +299,12 @@ function TransactionForm({
           title:
             purpose.kind === "enter" ? t.enterSchedule : purpose.kind === "schedule" ? (editingSchedule ? t.editSchedule : t.newSchedule) : editingId ? t.editTransaction : t.newTransaction,
           headerLeft: () => (
-            <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Pressable onPress={() => router.back()} hitSlop={8} style={{ paddingHorizontal: Platform.OS === "web" ? 16 : 0 }}>
               <Text style={{ color: theme.brand, fontSize: 16 }}>{t.cancel}</Text>
             </Pressable>
           ),
           headerRight: () => (
-            <Pressable onPress={save} disabled={saving} hitSlop={8}>
+            <Pressable onPress={save} disabled={saving} hitSlop={8} style={{ paddingHorizontal: Platform.OS === "web" ? 16 : 0 }}>
               <Text style={{ color: theme.brand, fontSize: 16, fontWeight: "700", opacity: saving ? 0.5 : 1 }}>{t.save}</Text>
             </Pressable>
           ),

@@ -9,6 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "build:web": "cd ../app && npx expo export --platform web --output-dir dist",
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "build": "tsc -p tsconfig.json",
@@ -20,6 +21,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
+    "@fastify/static": "^11.0.0",
     "better-sqlite3": "^12.11.1",
     "fastify": "^5.12.10",
     "qrcode-terminal": "^0.12.0",
