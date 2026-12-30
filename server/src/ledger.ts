@@ -53,6 +53,13 @@ export const categoryInput = z.object({
   parent_id: z.number().int().positive().nullish(),
 });
 
+export const categoryPatch = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  parent_id: z.number().int().positive().nullable().optional(),
+  active: z.boolean().optional(),
+});
+export const mergeInput = z.object({ into_id: z.number().int().positive() });
+
 export class HttpError extends Error {
   constructor(
     public statusCode: number,
@@ -207,6 +214,84 @@ export function createCategory(db: DB, input: z.infer<typeof categoryInput>) {
       .run(input.name, input.type, input.parent_id ?? null).lastInsertRowid,
   );
   return listCategories(db).find((c) => c.id === id)!;
+}
+
+function getCategoryRow(db: DB, id: number) {
+  const c = db.prepare("SELECT id, name, parent_id, type FROM categories WHERE id = ?").get(id) as
+    | { id: number; name: string; parent_id: number | null; type: string }
+    | undefined;
+  if (!c) throw new HttpError(404, `category ${id} not found`);
+  return c;
+}
+
+/** ids of a category and everything nested under it */
+function subtreeIds(db: DB, id: number): Set<number> {
+  const rows = db
+    .prepare("WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT c.id FROM categories c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub")
+    .all(id) as { id: number }[];
+  return new Set(rows.map((r) => r.id));
+}
+
+export function updateCategory(db: DB, id: number, patch: z.infer<typeof categoryPatch>) {
+  return db.transaction(() => {
+    const c = getCategoryRow(db, id);
+    if (c.type === "transfer") throw new HttpError(400, "the transfer category is managed by KakawDex");
+    const parentId = patch.parent_id === undefined ? c.parent_id : patch.parent_id;
+    if (patch.parent_id !== undefined && patch.parent_id !== null) {
+      const p = getCategoryRow(db, patch.parent_id);
+      if (p.type !== c.type) throw new HttpError(400, `a ${c.type} category cannot sit under a ${p.type} category`);
+      if (subtreeIds(db, id).has(p.id)) throw new HttpError(400, "a category cannot be moved under itself");
+    }
+    const name = patch.name ?? c.name;
+    const dup = db
+      .prepare("SELECT 1 FROM categories WHERE name = ? COLLATE NOCASE AND parent_id IS ? AND id <> ?")
+      .get(name, parentId, id);
+    if (dup) throw new HttpError(409, "a category with that name already exists there");
+    db.prepare("UPDATE categories SET name = ?, parent_id = ?, active = coalesce(?, active) WHERE id = ?").run(
+      name,
+      parentId,
+      patch.active === undefined ? null : patch.active ? 1 : 0,
+      id,
+    );
+    return listCategories(db).find((x) => x.id === id)!;
+  })();
+}
+
+/**
+ * Moves every split (and subcategory) of `id` into `into_id`, then deletes `id`.
+ * Returns how many splits were recategorized.
+ */
+export function mergeCategory(db: DB, id: number, intoId: number) {
+  return db.transaction(() => {
+    if (id === intoId) throw new HttpError(400, "cannot merge a category into itself");
+    const from = getCategoryRow(db, id);
+    const into = getCategoryRow(db, intoId);
+    if (from.type === "transfer" || into.type === "transfer") throw new HttpError(400, "the transfer category cannot be merged");
+    if (from.type !== into.type) throw new HttpError(400, `cannot merge a ${from.type} category into a ${into.type} category`);
+    if (subtreeIds(db, id).has(intoId)) throw new HttpError(400, "cannot merge a category into one of its own subcategories");
+    const moved = db.prepare("UPDATE splits SET category_id = ? WHERE category_id = ?").run(intoId, id).changes;
+    // Children move under the target; a same-named child there absorbs them instead.
+    for (const child of db.prepare("SELECT id, name FROM categories WHERE parent_id = ?").all(id) as { id: number; name: string }[]) {
+      const clash = db.prepare("SELECT id FROM categories WHERE parent_id = ? AND name = ? COLLATE NOCASE").get(intoId, child.name) as
+        | { id: number }
+        | undefined;
+      if (clash) mergeCategory(db, child.id, clash.id);
+      else db.prepare("UPDATE categories SET parent_id = ? WHERE id = ?").run(intoId, child.id);
+    }
+    db.prepare("DELETE FROM categories WHERE id = ?").run(id);
+    return { merged_into: intoId, splits_moved: moved };
+  })();
+}
+
+/** Accounts can only be deleted while empty; otherwise hide them. */
+export function deleteAccount(db: DB, id: number) {
+  requireAccount(db, id);
+  const used =
+    (db.prepare("SELECT count(*) AS n FROM transactions WHERE account_id = ?").get(id) as { n: number }).n +
+    (db.prepare("SELECT count(*) AS n FROM splits WHERE transfer_account_id = ?").get(id) as { n: number }).n +
+    (db.prepare("SELECT count(*) AS n FROM holdings WHERE account_id = ?").get(id) as { n: number }).n;
+  if (used) throw new HttpError(409, "this account has transactions; hide it instead");
+  db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
 }
 
 export function listPayees(db: DB, q?: string, limit = 50) {

@@ -10,18 +10,23 @@ import {
   accountInput,
   accountPatch,
   categoryInput,
+  categoryPatch,
   createAccount,
   createCategory,
   createTransaction,
+  deleteAccount,
   deleteTransaction,
   getTransaction,
   listAccounts,
   listCategories,
   listPayees,
   listTransactions,
+  mergeCategory,
+  mergeInput,
   setTransactionStatus,
   transactionInput,
   updateAccount,
+  updateCategory,
   updateTransaction,
 } from "./ledger.js";
 import { cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
@@ -86,10 +91,16 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
   });
   app.post("/accounts", async (req, reply) => reply.code(201).send(createAccount(db, accountInput.parse(req.body))));
   app.patch("/accounts/:id", async (req) => updateAccount(db, idParam.parse(req.params).id, accountPatch.parse(req.body)));
+  app.delete("/accounts/:id", async (req, reply) => {
+    deleteAccount(db, idParam.parse(req.params).id);
+    return reply.code(204).send();
+  });
 
   // --- categories & payees -----------------------------------------------------
   app.get("/categories", async () => ({ categories: listCategories(db) }));
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
+  app.patch("/categories/:id", async (req) => updateCategory(db, idParam.parse(req.params).id, categoryPatch.parse(req.body)));
+  app.post("/categories/:id/merge", async (req) => mergeCategory(db, idParam.parse(req.params).id, mergeInput.parse(req.body).into_id));
   app.get("/payees", async (req) => {
     const q = z.object({ q: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query);
     return { payees: listPayees(db, q.q, q.limit) };
