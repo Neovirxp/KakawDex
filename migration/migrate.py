@@ -106,6 +106,18 @@ CREATE INDEX idx_splits_tx ON splits(transaction_id);
 CREATE INDEX idx_splits_category ON splits(category_id);
 CREATE INDEX idx_splits_linked ON splits(linked_split_id);
 
+-- Snapshot of investment positions at migration time (investments are out of v1 scope).
+-- Quicken's displayed balance for an investment account = cash + sum(units * price).
+CREATE TABLE holdings (
+    id          INTEGER PRIMARY KEY,
+    account_id  INTEGER NOT NULL REFERENCES accounts(id),
+    security    TEXT NOT NULL,
+    units       REAL NOT NULL,
+    price       REAL NOT NULL,           -- pesos per unit
+    price_date  TEXT,
+    UNIQUE (account_id, security)
+);
+
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -261,6 +273,19 @@ def migrate(src_pkg, out_db):
             dst.execute("UPDATE splits SET memo = trim(coalesce(memo,'') || ' [Quicken transfer: ' || ? || ']') WHERE id = ?",
                         (str(transfer), sid))
 
+    # --- holdings snapshot (open lots x latest quote) ---------------------------
+    for acc, sec, units, price, qdate in src.execute("""
+            SELECT p.ZACCOUNT, s.ZNAME, sum(l.ZLATESTUNITS),
+                   (SELECT q.ZCLOSINGPRICE FROM ZSECURITYQUOTE q WHERE q.ZSECURITY = s.Z_PK ORDER BY q.ZQUOTEDATE DESC LIMIT 1),
+                   (SELECT max(q.ZQUOTEDATE) FROM ZSECURITYQUOTE q WHERE q.ZSECURITY = s.Z_PK)
+            FROM ZPOSITION p JOIN ZSECURITY s ON s.Z_PK = p.ZSECURITY
+            JOIN ZLOT l ON l.ZPOSITION = p.Z_PK
+            GROUP BY p.Z_PK"""):
+        if not units or abs(units) < 1e-9 or acc not in acc_map:
+            continue
+        dst.execute("INSERT INTO holdings(account_id, security, units, price, price_date) VALUES (?,?,?,?,?)",
+                    (acc_map[acc], sec.strip(), units, price or 0, cd_date(qdate) if qdate else None))
+
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     dst.executemany("INSERT INTO meta(key, value) VALUES (?,?)", [
         ("schema_version", "1"),
@@ -327,16 +352,23 @@ def report(src, dst, skipped_entries, unresolved):
         SELECT count(*) FROM splits WHERE category_id IS NULL AND transfer_account_id IS NULL""").fetchone()[0]
     print(f"  [INFO] {uncategorized} splits with no category and no transfer")
 
-    print("\nBalances (compare with the Quicken sidebar)")
+    today = datetime.now().strftime("%Y-%m-%d")
+    print(f"\nBalances as of today {today} (Quicken sidebar = today's cash + holdings at last price)")
     rows = dst.execute("""
-        SELECT a.name, a.kind, a.active, coalesce(sum(t.amount),0), count(t.id),
-               sum(t.is_investment)
-        FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
-        GROUP BY a.id ORDER BY a.active DESC, a.sort_order""").fetchall()
-    for name, kind, active, bal, n, inv in rows:
-        flag = "" if active else " (closed)"
-        invf = f"  *{inv} investment tx" if inv else ""
-        print(f"  {name:<20} {kind:<10} {bal / 100:>16,.2f}  {n:>5} tx{flag}{invf}")
+        SELECT a.name, a.kind, a.active,
+               coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date <= ?), 0),
+               coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date > ?), 0),
+               coalesce((SELECT sum(round(units * price * 100)) FROM holdings h WHERE h.account_id = a.id), 0)
+        FROM accounts a ORDER BY a.active DESC, a.sort_order""", (today, today)).fetchall()
+    for name, kind, active, cash, future, hold in rows:
+        extra = []
+        if hold:
+            extra.append(f"cash {cash / 100:,.2f} + holdings {hold / 100:,.2f}")
+        if future:
+            extra.append(f"future-dated {future / 100:+,.2f}")
+        if not active:
+            extra.append("hidden")
+        print(f"  {name:<20} {kind:<10} {(cash + hold) / 100:>16,.2f}  {'; '.join(extra)}")
     print("\nRESULT:", "PASS" if ok else "FAIL")
     if not ok:
         sys.exit(1)
