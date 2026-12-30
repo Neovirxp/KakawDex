@@ -9,7 +9,7 @@ import { Button, ErrorBox, Field, Loading, PickerRow, Segmented } from "../../co
 import { useApp, useFetch } from "../../lib/app-context";
 import { NetworkError, qs } from "../../lib/api";
 import { t } from "../../lib/i18n";
-import { centsToInput, formatCents, parseAmount } from "../../lib/money";
+import { centsToInput, formatCents, parseAmount, tidyAmountText } from "../../lib/money";
 import { enqueue } from "../../lib/queue";
 import type { Account, Category, Payee, Status, Transaction, TransactionInput } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
@@ -285,16 +285,20 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
                 ...(lines ? [] : [{ value: "transfer" as Mode, label: t.transfer }]),
               ]}
             />
-            <TextInput
-              value={amountText}
-              onChangeText={setAmountText}
-              placeholder="0.00"
-              placeholderTextColor={theme.muted}
-              keyboardType="decimal-pad"
-              autoFocus={!editingId}
-              accessibilityLabel={t.amount}
-              style={{ fontSize: 44, fontWeight: "700", color, textAlign: "center", marginVertical: 18, fontVariant: ["tabular-nums"] }}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", marginVertical: 18 }}>
+              <Text style={{ fontSize: 44, fontWeight: "700", color }}>$</Text>
+              <TextInput
+                value={amountText}
+                onChangeText={setAmountText}
+                onBlur={() => setAmountText(tidyAmountText(amountText))}
+                placeholder="0.00"
+                placeholderTextColor={theme.muted}
+                keyboardType="decimal-pad"
+                autoFocus={!editingId}
+                accessibilityLabel={t.amount}
+                style={{ fontSize: 44, fontWeight: "700", color, minWidth: 120, fontVariant: ["tabular-nums"] }}
+              />
+            </View>
             {touched && errors.amount ? <Text style={{ color: theme.negative, textAlign: "center", marginTop: -12, marginBottom: 12 }}>{errors.amount}</Text> : null}
           </>
         )}

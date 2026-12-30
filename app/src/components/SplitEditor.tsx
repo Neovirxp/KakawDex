@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { t } from "../lib/i18n";
-import { centsToInput, formatCents, parseAmount } from "../lib/money";
+import { centsToInput, formatCents, parseAmount, tidyAmountText } from "../lib/money";
 import type { Account, Category } from "../lib/types";
 import { useTheme } from "../lib/theme";
 import { CategoryPicker, type CategoryChoice } from "./pickers";
@@ -78,9 +78,11 @@ export function SplitEditor({
             >
               <Text style={{ color: l.outflow ? theme.negative : theme.positive, fontSize: 20, fontWeight: "700" }}>{l.outflow ? "−" : "+"}</Text>
             </Pressable>
+            <Text style={{ fontSize: 18, color: theme.text }}>$</Text>
             <TextInput
               value={l.amountText}
               onChangeText={(v) => update(l.key, { amountText: v })}
+              onBlur={() => update(l.key, { amountText: tidyAmountText(l.amountText) })}
               placeholder="0.00"
               placeholderTextColor={theme.muted}
               keyboardType="decimal-pad"

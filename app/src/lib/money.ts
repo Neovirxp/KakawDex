@@ -46,8 +46,15 @@ export function parseAmount(input: string): number | null {
   return Number.isFinite(n) ? Math.round(n * 100) : null;
 }
 
-/** cents -> editable text, e.g. -12345 -> "123.45" */
+let inputFormatter: Intl.NumberFormat | undefined;
+/** cents -> editable text with grouping, e.g. -1588032 -> "15,880.32" (parseAmount reads it back). */
 export function centsToInput(cents: number): string {
-  const abs = Math.abs(cents);
-  return abs % 100 === 0 ? String(abs / 100) : (abs / 100).toFixed(2);
+  inputFormatter ??= new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true });
+  return inputFormatter.format(Math.abs(cents) / 100);
+}
+
+/** Re-formats whatever was typed (on blur); leaves unparseable text alone. */
+export function tidyAmountText(text: string): string {
+  const c = parseAmount(text);
+  return c == null ? text : centsToInput(c);
 }

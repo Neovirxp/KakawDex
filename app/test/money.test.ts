@@ -13,6 +13,12 @@ describe("round trip", () => {
   it.each([-12345, 8000, 99, 100000])("%s", (c) => expect(parseAmount(centsToInput(c))).toBe(Math.abs(c)));
 });
 
+it("shows editable amounts with grouping and two decimals", () => {
+  expect(centsToInput(-1588032)).toBe("15,880.32");
+  expect(centsToInput(761600)).toBe("7,616.00");
+  expect(centsToInput(99)).toBe("0.99");
+});
+
 it("formats negatives with a minus sign", () => {
   expect(formatCents(-123456)).toMatch(/^−\$1,234\.56$/);
   expect(formatCents(500, { sign: true })).toMatch(/^\+\$5\.00$/);
