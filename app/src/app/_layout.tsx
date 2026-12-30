@@ -1,4 +1,4 @@
-import { Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useColorScheme } from "react-native";
 import { AppProvider } from "../lib/app-context";
@@ -8,8 +8,14 @@ import { useTheme } from "../lib/theme";
 function RootStack() {
   const theme = useTheme();
   const scheme = useColorScheme();
+  // The navigation library has its own theme (headers, back button, modals); keep it in step with ours.
+  const base = scheme === "dark" ? DarkTheme : DefaultTheme;
+  const navTheme = {
+    ...base,
+    colors: { ...base.colors, primary: theme.brand, background: theme.bg, card: theme.bg, text: theme.text, border: theme.border },
+  };
   return (
-    <>
+    <ThemeProvider value={navTheme}>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack
         screenOptions={{
@@ -20,12 +26,12 @@ function RootStack() {
           headerShadowVisible: false,
         }}
       >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t.accounts }} />
         <Stack.Screen name="setup" options={{ title: "KakawDex", headerBackVisible: false, gestureEnabled: false }} />
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
         <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction }} />
       </Stack>
-    </>
+    </ThemeProvider>
   );
 }
 

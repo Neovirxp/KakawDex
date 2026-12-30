@@ -1,5 +1,5 @@
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Text, TextInput, useColorScheme, View } from "react-native";
 import { useTheme } from "../lib/theme";
 
 const toDate = (iso: string) => {
@@ -11,13 +11,14 @@ export const toIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1)
 /** Date input: native picker on iOS/Android, a YYYY-MM-DD text box on web. */
 export function DateField({ label, value, onChange }: { label: string; value: string; onChange: (iso: string) => void }) {
   const theme = useTheme();
+  const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const box = { minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, borderColor: theme.border, backgroundColor: theme.card, justifyContent: "center" as const };
   return (
     <View style={{ marginBottom: 14 }}>
       <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{label}</Text>
       {Platform.OS === "ios" ? (
         <View style={[box, { alignItems: "flex-start" }]}>
-          <DateTimePicker value={toDate(value)} mode="date" display="compact" onChange={(_, d) => d && onChange(toIso(d))} />
+          <DateTimePicker value={toDate(value)} mode="date" display="compact" themeVariant={scheme} accentColor={theme.brand} onChange={(_, d) => d && onChange(toIso(d))} />
         </View>
       ) : Platform.OS === "android" ? (
         <Pressable
