@@ -1,31 +1,68 @@
 import * as Crypto from "expo-crypto";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { DateField, toIso } from "../../components/DateField";
-import { AccountPicker, CategoryPicker, type CategoryChoice } from "../../components/pickers";
+import { AccountPicker, CategoryPicker, OptionPicker, type CategoryChoice } from "../../components/pickers";
 import { lineCents, newLine, SplitEditor, type SplitLine } from "../../components/SplitEditor";
 import { Button, ErrorBox, Field, Loading, PickerRow, Segmented } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { NetworkError, qs } from "../../lib/api";
+import { confirm, notify } from "../../lib/confirm";
+import { FREQUENCIES, frequencyLabel } from "../../lib/frequency";
 import { t } from "../../lib/i18n";
 import { centsToInput, formatCents, parseAmount, tidyAmountText } from "../../lib/money";
 import { enqueue } from "../../lib/queue";
-import type { Account, Category, Payee, Status, Transaction, TransactionInput } from "../../lib/types";
+import type { Account, Category, Frequency, Payee, Schedule, Status, Transaction, TransactionInput } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
 
 type Mode = "expense" | "income" | "transfer";
 
+/** The same form records a transaction, edits a recurring reminder, or enters one occurrence of it. */
+type Purpose = { kind: "transaction" } | { kind: "schedule"; schedule?: Schedule } | { kind: "enter"; schedule: Schedule };
+
+/** A reminder shown as the transaction it would create. */
+function scheduleAsTransaction(s: Schedule): Transaction {
+  return {
+    id: 0,
+    account_id: s.account_id,
+    account_name: s.account_name,
+    date: s.next_date,
+    amount: s.amount,
+    payee: s.payee,
+    memo: s.memo,
+    check_number: null,
+    status: "uncleared",
+    is_investment: false,
+    security: null,
+    units: null,
+    client_id: null,
+    splits: s.splits,
+  };
+}
+
 export default function EditTransaction() {
-  const params = useLocalSearchParams<{ id?: string; account_id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; account_id?: string; schedule_id?: string; schedule_action?: "edit" | "enter"; new_schedule?: string }>();
   const editingId = params.id ? Number(params.id) : null;
+  const scheduleId = params.schedule_id ? Number(params.schedule_id) : null;
   const accounts = useFetch<{ accounts: Account[] }>("/accounts");
   const categories = useFetch<{ categories: Category[] }>("/categories");
   const existing = useFetch<Transaction>(editingId ? `/transactions/${editingId}` : null);
+  const schedule = useFetch<Schedule>(scheduleId ? `/schedules/${scheduleId}` : null);
 
-  const error = accounts.error || categories.error || existing.error;
-  if (error) return <ErrorBox error={error} onRetry={() => (accounts.reload(), categories.reload(), existing.reload())} />;
-  if (!accounts.data || !categories.data || (editingId && !existing.data)) return <Loading />;
+  const error = accounts.error || categories.error || existing.error || schedule.error;
+  if (error) return <ErrorBox error={error} onRetry={() => (accounts.reload(), categories.reload(), existing.reload(), schedule.reload())} />;
+  if (!accounts.data || !categories.data || (editingId && !existing.data) || (scheduleId && !schedule.data)) return <Loading />;
+
+  const purpose: Purpose =
+    scheduleId && schedule.data
+      ? params.schedule_action === "enter"
+        ? { kind: "enter", schedule: schedule.data }
+        : { kind: "schedule", schedule: schedule.data }
+      : params.new_schedule
+        ? { kind: "schedule" }
+        : { kind: "transaction" };
+  const prefill = existing.data ?? (schedule.data ? scheduleAsTransaction(schedule.data) : undefined);
 
   const list = accounts.data.accounts;
   const defaultAccountId =
@@ -34,7 +71,7 @@ export default function EditTransaction() {
     ([...list].filter((a) => a.active && ["cash", "bank", "credit"].includes(a.kind)).sort((a, b) => b.transaction_count - a.transaction_count)[0] ??
       list.find((a) => a.active))?.id ??
     null;
-  return <TransactionForm tx={existing.data} accounts={list} categories={categories.data.categories} defaultAccountId={defaultAccountId} />;
+  return <TransactionForm key={`${purpose.kind}-${editingId ?? scheduleId ?? "new"}`} tx={prefill} purpose={purpose} accounts={list} categories={categories.data.categories} defaultAccountId={defaultAccountId} />;
 }
 
 /** Form state derived once from the transaction being edited (or empty for a new one). */
@@ -83,8 +120,22 @@ function initialState(tx: Transaction | undefined, defaultAccountId: number | nu
   };
 }
 
-function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: Transaction; accounts: Account[]; categories: Category[]; defaultAccountId: number | null }) {
-  const editingId = tx?.id ?? null;
+function TransactionForm({
+  tx,
+  purpose,
+  accounts,
+  categories,
+  defaultAccountId,
+}: {
+  tx?: Transaction;
+  purpose: Purpose;
+  accounts: Account[];
+  categories: Category[];
+  defaultAccountId: number | null;
+}) {
+  const editingId = purpose.kind === "transaction" && tx?.id ? tx.id : null;
+  const editingSchedule = purpose.kind === "schedule" ? purpose.schedule : undefined;
+  const isNew = purpose.kind === "transaction" ? !editingId : purpose.kind === "schedule" && !editingSchedule;
   const theme = useTheme();
   const { api, invalidate, refreshQueue } = useApp();
   const [init] = useState(() => initialState(tx, defaultAccountId));
@@ -100,9 +151,11 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
   const [status, setStatus] = useState<Status>(init.status);
   const lockedSplits = init.lockedSplits;
   const [lines, setLines] = useState<SplitLine[] | null>(init.lines);
-  const [picker, setPicker] = useState<"category" | "account" | null>(null);
+  const [picker, setPicker] = useState<"category" | "account" | "frequency" | null>(null);
   const [payeeFocused, setPayeeFocused] = useState(false);
   const [fetchedSuggestions, setFetchedSuggestions] = useState<Payee[]>([]);
+  const [frequency, setFrequency] = useState<Frequency>(editingSchedule?.frequency ?? "monthly");
+  const [endDate, setEndDate] = useState<string | null>(editingSchedule?.end_date ?? null);
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
 
@@ -176,7 +229,7 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
   async function save() {
     setTouched(true);
     if (!valid || accountId == null) {
-      if (errors.split) Alert.alert(t.error, errors.split);
+      if (errors.split) notify(t.error, errors.split);
       return;
     }
     const fromLines = lines?.map((l) => ({
@@ -196,7 +249,14 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
     const body: TransactionInput = { account_id: accountId, date, payee: payee.trim() || null, memo: memo.trim() || null, status, splits };
     setSaving(true);
     try {
-      if (editingId) {
+      if (purpose.kind === "schedule") {
+        const sched = { account_id: accountId, payee: body.payee, memo: body.memo, frequency, next_date: date, end_date: endDate, active: true, splits };
+        if (editingSchedule) await api(`/schedules/${editingSchedule.id}`, { method: "PUT", body: sched });
+        else await api("/schedules", { method: "POST", body: sched });
+      } else if (purpose.kind === "enter") {
+        // Sent whole, so one-time changes apply; the client_id makes a retry safe (no double entry or advance).
+        await api(`/schedules/${purpose.schedule.id}/enter`, { method: "POST", body: { ...body, client_id: Crypto.randomUUID() } });
+      } else if (editingId) {
         await api(`/transactions/${editingId}`, { method: "PUT", body });
       } else {
         const withId = { ...body, client_id: Crypto.randomUUID() };
@@ -206,35 +266,28 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
           if (!(e instanceof NetworkError)) throw e;
           await enqueue(withId);
           await refreshQueue();
-          Alert.alert(t.pending, t.offlineSaved);
+          notify(t.pending, t.offlineSaved);
         }
       }
       invalidate();
       router.back();
     } catch (e: any) {
-      Alert.alert(t.error, e.message);
+      notify(t.error, e.message);
     } finally {
       setSaving(false);
     }
   }
 
-  function confirmDelete() {
-    Alert.alert(t.deleteConfirm, undefined, [
-      { text: t.cancel, style: "cancel" },
-      {
-        text: t.delete,
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await api(`/transactions/${editingId}`, { method: "DELETE" });
-            invalidate();
-            router.back();
-          } catch (e: any) {
-            Alert.alert(t.error, e.message);
-          }
-        },
-      },
-    ]);
+  async function confirmDelete() {
+    const path = editingSchedule ? `/schedules/${editingSchedule.id}` : `/transactions/${editingId}`;
+    if (!(await confirm(t.deleteConfirm, "", t.delete))) return;
+    try {
+      await api(path, { method: "DELETE" });
+      invalidate();
+      router.back();
+    } catch (e: any) {
+      notify(t.error, e.message);
+    }
   }
 
   const color = mode === "income" || (mode === "transfer" && !transferOut) ? theme.positive : mode === "expense" ? theme.negative : theme.text;
@@ -243,7 +296,8 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <Stack.Screen
         options={{
-          title: editingId ? t.editTransaction : t.newTransaction,
+          title:
+            purpose.kind === "enter" ? t.enterSchedule : purpose.kind === "schedule" ? (editingSchedule ? t.editSchedule : t.newSchedule) : editingId ? t.editTransaction : t.newTransaction,
           headerLeft: () => (
             <Pressable onPress={() => router.back()} hitSlop={8}>
               <Text style={{ color: theme.brand, fontSize: 16 }}>{t.cancel}</Text>
@@ -257,6 +311,8 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
         }}
       />
       <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+        {purpose.kind === "enter" ? <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 12 }}>{t.oneTimeHint}</Text> : null}
+        {editingSchedule && !editingSchedule.active ? <Text style={{ color: theme.warning, fontSize: 13, marginBottom: 12 }}>{t.finishedHint}</Text> : null}
         {lockedSplits ? (
           <View style={{ padding: 12, borderRadius: 10, backgroundColor: theme.chip, marginBottom: 16 }}>
             <Text style={{ color: theme.text, fontWeight: "600", marginBottom: 6 }}>
@@ -294,7 +350,7 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
                 placeholder="0.00"
                 placeholderTextColor={theme.muted}
                 keyboardType="decimal-pad"
-                autoFocus={!editingId}
+                autoFocus={isNew}
                 accessibilityLabel={t.amount}
                 style={{ fontSize: 44, fontWeight: "700", color, minWidth: 120, fontVariant: ["tabular-nums"] }}
               />
@@ -358,22 +414,46 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
         )}
 
         <PickerRow label={t.account} value={account?.name} placeholder={t.pickAccount} onPress={() => setPicker("account")} disabled={!!lockedSplits} />
-        <DateField label={t.date} value={date} onChange={setDate} />
+        {purpose.kind === "schedule" ? <PickerRow label={t.frequency} value={frequencyLabel(frequency)} onPress={() => setPicker("frequency")} /> : null}
+        <DateField label={purpose.kind === "schedule" ? t.nextDate : t.date} value={date} onChange={setDate} />
+        {purpose.kind === "schedule" ? (
+          endDate ? (
+            <View>
+              <DateField label={t.endDate} value={endDate} onChange={setEndDate} />
+              <Pressable onPress={() => setEndDate(null)} style={{ marginTop: -8, marginBottom: 14 }}>
+                <Text style={{ color: theme.brand }}>{t.clearEndDate}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={{ marginBottom: 14 }}>
+              <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{t.endDate}</Text>
+              <Pressable onPress={() => setEndDate(date)}>
+                <Text style={{ color: theme.text, fontSize: 16 }}>
+                  {t.noEnd} · <Text style={{ color: theme.brand }}>{t.pickEndDate}</Text>
+                </Text>
+              </Pressable>
+            </View>
+          )
+        ) : null}
         <Field label={t.memo} value={memo} onChangeText={setMemo} />
 
-        <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{t.status}</Text>
-        <Segmented
-          value={status}
-          onChange={setStatus}
-          options={[
-            { value: "uncleared", label: t.status_uncleared },
-            { value: "cleared", label: t.status_cleared },
-            { value: "reconciled", label: t.status_reconciled },
-          ]}
-        />
+        {purpose.kind === "schedule" ? null : (
+          <>
+            <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{t.status}</Text>
+            <Segmented
+              value={status}
+              onChange={setStatus}
+              options={[
+                { value: "uncleared", label: t.status_uncleared },
+                { value: "cleared", label: t.status_cleared },
+                { value: "reconciled", label: t.status_reconciled },
+              ]}
+            />
+          </>
+        )}
 
-        <Button title={t.save} onPress={save} loading={saving} style={{ marginTop: 24 }} />
-        {editingId ? <Button title={t.delete} kind="danger" onPress={confirmDelete} style={{ marginTop: 8 }} /> : null}
+        <Button title={purpose.kind === "enter" ? t.enter : t.save} onPress={save} loading={saving} style={{ marginTop: 24 }} />
+        {editingId || editingSchedule ? <Button title={t.delete} kind="danger" onPress={confirmDelete} style={{ marginTop: 8 }} /> : null}
       </ScrollView>
 
       <CategoryPicker
@@ -387,6 +467,16 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
         accounts={accounts}
         excludeAccountId={accountId ?? undefined}
         kind={mode}
+      />
+      <OptionPicker
+        visible={picker === "frequency"}
+        title={t.frequency}
+        options={FREQUENCIES.map((f) => ({ key: f.value, label: f.label }))}
+        onClose={() => setPicker(null)}
+        onPick={(o) => {
+          setFrequency(o.key as Frequency);
+          setPicker(null);
+        }}
       />
       <AccountPicker
         visible={picker === "account"}

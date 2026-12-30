@@ -6,7 +6,7 @@ import { ErrorBox, Loading, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { t } from "../../lib/i18n";
 import { GROUPS, useAccountGroups } from "../../lib/account-groups";
-import type { Account } from "../../lib/types";
+import type { Account, Schedule } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
 
 export default function Accounts() {
@@ -15,6 +15,8 @@ export default function Accounts() {
   const { data, error, loading, reload } = useFetch<{ as_of: string; accounts: Account[] }>("/accounts");
   const [showHidden, setShowHidden] = useState(false);
   const groups = useAccountGroups();
+  const schedules = useFetch<{ schedules: Schedule[] }>("/schedules");
+  const pending = schedules.data?.schedules.filter((s) => s.status === "overdue" || s.status === "due").length ?? 0;
 
   const { sections, netWorth, hiddenCount } = useMemo(() => {
     const accounts = data?.accounts ?? [];
@@ -54,6 +56,16 @@ export default function Accounts() {
         ListHeaderComponent={
           <View>
             <PendingBanner />
+            {pending ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push("/schedules")}
+                style={({ pressed }) => ({ marginHorizontal: 12, marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: theme.chip, flexDirection: "row", alignItems: "center", opacity: pressed ? 0.6 : 1 })}
+              >
+                <Text style={{ color: theme.text, flex: 1 }}>↻ {t.pendingReminders(pending)}</Text>
+                <Text style={{ color: theme.brand, fontSize: 18 }}>›</Text>
+              </Pressable>
+            ) : null}
             <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 }}>
               <Text style={{ color: theme.muted, fontSize: 14 }}>{t.netWorth}</Text>
               <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between" }}>

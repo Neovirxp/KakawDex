@@ -1,7 +1,8 @@
 import { Redirect } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
 import { Text, type ColorValue } from "react-native";
-import { useApp } from "../../lib/app-context";
+import { useApp, useFetch } from "../../lib/app-context";
+import type { Schedule } from "../../lib/types";
 import { t } from "../../lib/i18n";
 import { useTheme } from "../../lib/theme";
 
@@ -15,6 +16,8 @@ function icon(glyph: string) {
 export default function TabsLayout() {
   const { ready, config } = useApp();
   const theme = useTheme();
+  const schedules = useFetch<{ schedules: Schedule[] }>(config ? "/schedules" : null);
+  const pending = schedules.data?.schedules.filter((s) => s.status === "overdue" || s.status === "due").length ?? 0;
   if (!ready) return null;
   if (!config) return <Redirect href="/setup" />;
   return (
@@ -30,6 +33,7 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: t.accounts, tabBarIcon: icon("$") }} />
+      <Tabs.Screen name="schedules" options={{ title: t.schedules, tabBarIcon: icon("↻"), tabBarBadge: pending || undefined, tabBarBadgeStyle: { backgroundColor: theme.negative } }} />
       <Tabs.Screen name="reports" options={{ title: t.reports, tabBarIcon: icon("▤") }} />
       <Tabs.Screen name="settings" options={{ title: t.settings, tabBarIcon: icon("⚙") }} />
     </Tabs>

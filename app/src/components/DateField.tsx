@@ -28,7 +28,7 @@ export function DateField({ label, value, onChange }: { label: string; value: st
           <Text style={{ color: theme.text, fontSize: 16 }}>{value}</Text>
         </Pressable>
       ) : (
-        <TextInput value={value} onChangeText={onChange} placeholder="YYYY-MM-DD" style={[box, { color: theme.text, fontSize: 16 }]} />
+        <TextInput value={value} onChangeText={onChange} placeholder="YYYY-MM-DD" accessibilityLabel={label} style={[box, { color: theme.text, fontSize: 16 }]} />
       )}
     </View>
   );

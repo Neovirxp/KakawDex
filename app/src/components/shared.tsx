@@ -5,12 +5,12 @@ import { discard } from "../lib/queue";
 import { useTheme } from "../lib/theme";
 import { Money } from "./ui";
 
-export function FabButton({ onPress }: { onPress: () => void }) {
+export function FabButton({ onPress, label }: { onPress: () => void; label?: string }) {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t.newTransaction}
+      accessibilityLabel={label ?? t.newTransaction}
       onPress={onPress}
       style={({ pressed }) => ({
         position: "absolute",

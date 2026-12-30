@@ -112,3 +112,22 @@ export interface NetWorthReport {
   to: string;
   points: { month: string; date: string; assets: number; liabilities: number; net_worth: number; holdings_estimated: boolean }[];
 }
+
+export type Frequency = "weekly" | "biweekly" | "semimonthly" | "monthly" | "quarterly" | "yearly";
+
+export interface Schedule {
+  id: number;
+  account_id: number;
+  account_name: string;
+  payee: string | null;
+  memo: string | null;
+  amount: number;
+  splits: Split[];
+  category_label: string | null;
+  frequency: Frequency;
+  next_date: string;
+  end_date: string | null;
+  active: boolean;
+  days_until: number;
+  status: "overdue" | "due" | "upcoming" | "finished";
+}
