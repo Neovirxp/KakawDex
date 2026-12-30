@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { DateField, toIso } from "../../components/DateField";
 import { AccountPicker, CategoryPicker, type CategoryChoice } from "../../components/pickers";
+import { lineCents, newLine, SplitEditor, type SplitLine } from "../../components/SplitEditor";
 import { Button, ErrorBox, Field, Loading, PickerRow, Segmented } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { NetworkError, qs } from "../../lib/api";
@@ -49,11 +50,27 @@ function initialState(tx: Transaction | undefined, defaultAccountId: number | nu
     memo: "",
     status: "uncleared" as Status,
     lockedSplits: null as TransactionInput["splits"] | null,
+    lines: null as SplitLine[] | null,
   };
   if (!tx) return base;
   const s = tx.splits[0];
   const common = { ...base, accountId: tx.account_id, date: tx.date, payee: tx.payee ?? "", memo: tx.memo ?? "", status: tx.status, amountText: centsToInput(tx.amount) };
-  if (tx.splits.length > 1 || tx.is_investment) {
+  if (tx.splits.length > 1 && !tx.is_investment) {
+    return {
+      ...common,
+      mode: (tx.amount > 0 ? "income" : "expense") as Mode,
+      lines: tx.splits.map((x) => ({
+        ...newLine(x.amount < 0, x.amount),
+        memo: x.memo ?? "",
+        choice: x.transfer_account_id
+          ? ({ type: "transfer", accountId: x.transfer_account_id, label: x.transfer_account_name ?? "" } as CategoryChoice)
+          : x.category_id
+            ? ({ type: "category", id: x.category_id, label: x.category ?? "" } as CategoryChoice)
+            : null,
+      })),
+    };
+  }
+  if (tx.is_investment) {
     return { ...common, lockedSplits: tx.splits.map(({ amount, category_id, transfer_account_id, memo }) => ({ amount, category_id, transfer_account_id, memo })) };
   }
   if (s?.transfer_account_id) {
@@ -82,6 +99,7 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
   const [memo, setMemo] = useState(init.memo);
   const [status, setStatus] = useState<Status>(init.status);
   const lockedSplits = init.lockedSplits;
+  const [lines, setLines] = useState<SplitLine[] | null>(init.lines);
   const [picker, setPicker] = useState<"category" | "account" | null>(null);
   const [payeeFocused, setPayeeFocused] = useState(false);
   const [fetchedSuggestions, setFetchedSuggestions] = useState<Payee[]>([]);
@@ -126,13 +144,6 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
 
   const amount = parseAmount(amountText);
   const account = accounts.find((a) => a.id === accountId);
-  const errors = {
-    amount: amount == null || (amount === 0 && !lockedSplits) ? t.invalidAmount : undefined,
-    account: accountId == null ? t.required : undefined,
-    transfer: mode === "transfer" && !lockedSplits && choice?.type !== "transfer" ? t.required : undefined,
-  };
-  const valid = !errors.amount && !errors.account && !errors.transfer;
-
   const signed = useMemo(() => {
     if (amount == null) return 0;
     if (mode === "income") return amount;
@@ -140,10 +151,41 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
     return -amount;
   }, [amount, mode, transferOut]);
 
+  const splitSum = lines ? lines.reduce((s, l) => s + (lineCents(l) ?? 0), 0) : 0;
+  const errors = {
+    amount: amount == null || (amount === 0 && !lockedSplits) ? t.invalidAmount : undefined,
+    account: accountId == null ? t.required : undefined,
+    transfer: mode === "transfer" && !lockedSplits && !lines && choice?.type !== "transfer" ? t.required : undefined,
+    split: lines && (splitSum !== signed || lines.some((l) => lineCents(l) == null)) ? t.splitMustBalance : undefined,
+  };
+  const valid = !errors.amount && !errors.account && !errors.transfer && !errors.split;
+
+  function startSplit() {
+    const outflow = mode !== "income";
+    const first = { ...newLine(outflow, signed || undefined), choice: choice?.type === "category" ? choice : null };
+    if (mode === "transfer") setMode("expense");
+    setLines([first, newLine(outflow)]);
+  }
+
+  function removeSplit() {
+    const withChoice = lines?.find((l) => l.choice?.type === "category");
+    setChoice(withChoice?.choice ?? null);
+    setLines(null);
+  }
+
   async function save() {
     setTouched(true);
-    if (!valid || accountId == null) return;
-    const splits: TransactionInput["splits"] = lockedSplits ?? [
+    if (!valid || accountId == null) {
+      if (errors.split) Alert.alert(t.error, errors.split);
+      return;
+    }
+    const fromLines = lines?.map((l) => ({
+      amount: lineCents(l)!,
+      category_id: l.choice?.type === "category" ? l.choice.id : null,
+      transfer_account_id: l.choice?.type === "transfer" ? l.choice.accountId : null,
+      memo: l.memo.trim() || null,
+    }));
+    const splits: TransactionInput["splits"] = lockedSplits ?? fromLines ?? [
       {
         amount: signed,
         category_id: choice?.type === "category" ? choice.id : null,
@@ -225,20 +267,22 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
                 {s.transfer_account_name ? `[${s.transfer_account_name}]` : s.category ?? t.uncategorized} · {formatCents(s.amount)}
               </Text>
             ))}
-            <Text style={{ color: theme.muted, fontSize: 12, marginTop: 8 }}>{t.splitReadOnly}</Text>
+            <Text style={{ color: theme.muted, fontSize: 12, marginTop: 8 }}>{t.investmentReadOnly}</Text>
           </View>
         ) : (
           <>
             <Segmented
               value={mode}
               onChange={(m) => {
+                // In a split, switching expense <-> income flips every line's direction with it.
+                if (lines && m !== mode) setLines(lines.map((l) => ({ ...l, outflow: !l.outflow })));
                 setMode(m);
                 setChoice(null);
               }}
               options={[
                 { value: "expense", label: t.expense },
                 { value: "income", label: t.income },
-                { value: "transfer", label: t.transfer },
+                ...(lines ? [] : [{ value: "transfer" as Mode, label: t.transfer }]),
               ]}
             />
             <TextInput
@@ -277,19 +321,37 @@ function TransactionForm({ tx, accounts, categories, defaultAccountId }: { tx?: 
           ) : null}
         </View>
 
-        {!lockedSplits ? (
-          mode === "transfer" ? (
-            <View>
-              <PickerRow label={transferOut ? t.toAccount : t.fromAccount} value={choice?.label} placeholder={t.pickAccount} onPress={() => setPicker("category")} />
-              <Pressable onPress={() => setTransferOut((v) => !v)} style={{ marginTop: -8, marginBottom: 14 }}>
-                <Text style={{ color: theme.brand }}>⇄ {transferOut ? t.fromAccount : t.toAccount}</Text>
-              </Pressable>
-              {touched && errors.transfer ? <Text style={{ color: theme.negative, marginTop: -8, marginBottom: 12 }}>{errors.transfer}</Text> : null}
-            </View>
-          ) : (
+        {lockedSplits ? null : lines ? (
+          <View>
+            <SplitEditor
+              lines={lines}
+              onChange={setLines}
+              totalCents={signed}
+              outflowDefault={mode !== "income"}
+              categories={categories}
+              accounts={accounts}
+              accountId={accountId}
+            />
+            <Pressable onPress={removeSplit} style={{ marginTop: -4, marginBottom: 14 }}>
+              <Text style={{ color: theme.brand }}>{t.unsplitAction}</Text>
+            </Pressable>
+          </View>
+        ) : mode === "transfer" ? (
+          <View>
+            <PickerRow label={transferOut ? t.toAccount : t.fromAccount} value={choice?.label} placeholder={t.pickAccount} onPress={() => setPicker("category")} />
+            <Pressable onPress={() => setTransferOut((v) => !v)} style={{ marginTop: -8, marginBottom: 14 }}>
+              <Text style={{ color: theme.brand }}>⇄ {transferOut ? t.fromAccount : t.toAccount}</Text>
+            </Pressable>
+            {touched && errors.transfer ? <Text style={{ color: theme.negative, marginTop: -8, marginBottom: 12 }}>{errors.transfer}</Text> : null}
+          </View>
+        ) : (
+          <View>
             <PickerRow label={t.category} value={choice?.label} placeholder={t.uncategorized} onPress={() => setPicker("category")} />
-          )
-        ) : null}
+            <Pressable onPress={startSplit} style={{ marginTop: -8, marginBottom: 14 }}>
+              <Text style={{ color: theme.brand }}>⑂ {t.splitAction}</Text>
+            </Pressable>
+          </View>
+        )}
 
         <PickerRow label={t.account} value={account?.name} placeholder={t.pickAccount} onPress={() => setPicker("account")} disabled={!!lockedSplits} />
         <DateField label={t.date} value={date} onChange={setDate} />

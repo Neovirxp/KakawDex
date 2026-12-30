@@ -34,6 +34,24 @@ beforeEach(async () => {
   card = (await ctx.call("POST", "/accounts", { name: "Card", kind: "credit" })).body.id;
 });
 
+describe("cors", () => {
+  it("lets an allowed browser origin preflight every write method", async () => {
+    const db = openDb(":memory:");
+    const app = buildApp(db, { token: TOKEN, corsOrigins: ["http://localhost:8099"] });
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const res = await app.inject({
+        method: "OPTIONS",
+        url: "/transactions/1",
+        headers: { origin: "http://localhost:8099", "access-control-request-method": method, "access-control-request-headers": "authorization,content-type" },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(String(res.headers["access-control-allow-methods"])).toContain(method);
+    }
+    const other = await app.inject({ method: "OPTIONS", url: "/accounts", headers: { origin: "http://evil.example", "access-control-request-method": "GET" } });
+    expect(other.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
+
 describe("auth", () => {
   it("rejects requests without the token and leaves /health open", async () => {
     expect((await ctx.app.inject({ method: "GET", url: "/accounts" })).statusCode).toBe(401);

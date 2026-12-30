@@ -49,7 +49,14 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
     bodyLimit: 1024 * 1024,
   });
 
-  if (config.corsOrigins.length) app.register(cors, { origin: config.corsOrigins });
+  if (config.corsOrigins.length) {
+    // @fastify/cors only allows GET/HEAD/POST by default; the app also edits, deletes and patches.
+    app.register(cors, {
+      origin: config.corsOrigins,
+      methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+      allowedHeaders: ["Authorization", "Content-Type"],
+    });
+  }
 
   app.addHook("onRequest", async (req, reply) => {
     if (req.method === "OPTIONS" || req.url === "/health") return;

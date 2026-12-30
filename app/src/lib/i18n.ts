@@ -40,7 +40,6 @@ const en = {
   searchCategories: "Search categories or accounts",
   uncategorized: "Uncategorized",
   split: "Split",
-  splitReadOnly: "Split transactions are edited as a whole; changing the amount or category here is disabled. You can still edit the payee, date, memo and status.",
   deleteConfirm: "Delete this transaction?",
   pending: "Pending sync",
   pendingCount: (n: number) => `${n} pending to sync`,
@@ -84,6 +83,14 @@ const en = {
   locked: "Locked",
   unlock: "Unlock",
   unlockPrompt: "Unlock KakawDex",
+  splitAction: "Split",
+  unsplitAction: "Remove split",
+  addLine: "Add line",
+  removeLine: "Remove line",
+  remaining: "Left to assign",
+  balanced: "Balanced",
+  splitMustBalance: "The split lines must add up to the total",
+  investmentReadOnly: "Investment transactions are kept as imported; you can edit the payee, date, memo and status.",
 };
 
 type Dict = typeof en;
@@ -128,7 +135,6 @@ const es: Dict = {
   searchCategories: "Buscar categorías o cuentas",
   uncategorized: "Sin categoría",
   split: "Dividida",
-  splitReadOnly: "Las transacciones divididas se editan completas; aquí no se puede cambiar el monto ni la categoría. Sí puedes editar beneficiario, fecha, nota y estado.",
   deleteConfirm: "¿Borrar esta transacción?",
   pending: "Pendiente de sincronizar",
   pendingCount: (n: number) => `${n} pendiente${n === 1 ? "" : "s"} de sincronizar`,
@@ -172,6 +178,14 @@ const es: Dict = {
   locked: "Bloqueada",
   unlock: "Desbloquear",
   unlockPrompt: "Desbloquear KakawDex",
+  splitAction: "Dividir",
+  unsplitAction: "Quitar división",
+  addLine: "Agregar línea",
+  removeLine: "Quitar línea",
+  remaining: "Por asignar",
+  balanced: "Cuadra",
+  splitMustBalance: "Las líneas tienen que sumar el total",
+  investmentReadOnly: "Las transacciones de inversión se conservan como se importaron; puedes editar beneficiario, fecha, nota y estado.",
 };
 
 export const t: Dict = getLocales()[0]?.languageCode === "es" ? es : en;

@@ -16,6 +16,7 @@ export function CategoryPicker({
   accounts,
   excludeAccountId,
   kind,
+  includeAccounts,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -24,6 +25,8 @@ export function CategoryPicker({
   accounts: Account[];
   excludeAccountId?: number;
   kind: "expense" | "income" | "transfer";
+  /** Also list accounts (as transfers) after the categories, for split lines. */
+  includeAccounts?: boolean;
 }) {
   const theme = useTheme();
   const [q, setQ] = useState("");
@@ -38,8 +41,13 @@ export function CategoryPicker({
     // Most-used first when not searching, alphabetical by path when searching.
     const cats = categories.filter((c) => c.type === kind && c.active && match(c.path));
     cats.sort((a, b) => (needle ? a.path.localeCompare(b.path) : b.usage_count - a.usage_count || a.path.localeCompare(b.path)));
-    return [{ type: "none", label: t.uncategorized } as CategoryChoice, ...cats.map((c): CategoryChoice => ({ type: "category", id: c.id, label: c.path }))];
-  }, [q, kind, categories, accounts, excludeAccountId]);
+    const transfers = includeAccounts
+      ? accounts
+          .filter((a) => a.id !== excludeAccountId && (a.active || needle) && match(a.name))
+          .map((a): CategoryChoice => ({ type: "transfer", accountId: a.id, label: a.name }))
+      : [];
+    return [{ type: "none", label: t.uncategorized } as CategoryChoice, ...cats.map((c): CategoryChoice => ({ type: "category", id: c.id, label: c.path })), ...transfers];
+  }, [q, kind, categories, accounts, excludeAccountId, includeAccounts]);
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -73,6 +81,7 @@ export function CategoryPicker({
                 style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 14, backgroundColor: pressed ? theme.chip : "transparent", borderBottomWidth: 0.5, borderBottomColor: theme.border })}
               >
                 <Text style={{ color: item.type === "none" ? theme.muted : theme.text, fontSize: 16 }}>
+                  {item.type === "transfer" && kind !== "transfer" ? <Text style={{ color: theme.muted }}>{t.transfer} › </Text> : null}
                   {parts.length > 1 ? <Text style={{ color: theme.muted }}>{parts.slice(0, -1).join(" › ")} › </Text> : null}
                   {parts[parts.length - 1]}
                 </Text>
