@@ -195,6 +195,18 @@ describe("reports", () => {
     expect(leaf.body.items.map((i: any) => i.category)).toContain("Food & Dining:Groceries");
   });
 
+  it("reports the category share of a split when filtering by category", async () => {
+    const food = ctx.cat("Food & Dining").id;
+    await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-02-01", splits: [
+      { amount: -700, category_id: ctx.cat("Groceries").id },
+      { amount: -300, category_id: ctx.cat("Fast Food").id },
+      { amount: -50, category_id: ctx.cat("Fuel").id },
+    ] });
+    const { body } = await ctx.call("GET", `/transactions?category_id=${food}&from=2026-02-01&to=2026-02-28`);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ amount: -1_050, category_amount: -1_000 });
+  });
+
   it("totals spending by payee", async () => {
     await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-01-08", payee: "Market", splits: [{ amount: -1_000, category_id: ctx.cat("Groceries").id }] });
     await ctx.call("POST", "/transactions", { account_id: card, date: "2026-01-09", payee: "market", splits: [{ amount: -500, category_id: ctx.cat("Groceries").id }] });

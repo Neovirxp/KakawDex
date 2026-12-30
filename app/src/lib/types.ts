@@ -39,6 +39,8 @@ export interface Payee {
 }
 
 export interface RegisterRow {
+  /** share of the transaction in the filtered category (only with a category filter) */
+  category_amount?: number | null;
   id: number;
   account_id: number;
   account_name: string;

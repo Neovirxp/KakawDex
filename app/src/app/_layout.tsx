@@ -30,6 +30,8 @@ function RootStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t.accounts }} />
         <Stack.Screen name="setup" options={{ title: "KakawDex", headerBackVisible: false, gestureEnabled: false }} />
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
+        <Stack.Screen name="report/[kind]" options={{ title: t.reports }} />
+        <Stack.Screen name="report/transactions" options={{ title: t.transactions }} />
         <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction }} />
       </Stack>
     </ThemeProvider>

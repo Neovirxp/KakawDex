@@ -402,10 +402,16 @@ export function listTransactions(db: DB, f: ListFilters) {
   const running = f.account_id
     ? "(SELECT sum(amount) FROM transactions r WHERE r.account_id = t.account_id AND (r.date < t.date OR (r.date = t.date AND r.id <= t.id)))"
     : "NULL";
+  // With a category filter, how much of each transaction falls in that category (splits can mix several).
+  const categoryAmount = f.category_id
+    ? `(SELECT sum(sm.amount) FROM splits sm WHERE sm.transaction_id = t.id AND sm.category_id IN (
+         WITH RECURSIVE sub(id) AS (SELECT @category_id UNION ALL SELECT c.id FROM categories c JOIN sub ON c.parent_id = sub.id)
+         SELECT id FROM sub))`
+    : "NULL";
   const rows = db
     .prepare(
       `SELECT t.id, t.account_id, a.name AS account_name, t.date, t.amount, p.name AS payee, t.memo,
-              t.check_number, t.status, t.is_investment, ${running} AS running_balance,
+              t.check_number, t.status, t.is_investment, ${running} AS running_balance, ${categoryAmount} AS category_amount,
               (SELECT count(*) FROM splits s WHERE s.transaction_id = t.id) AS split_count,
               (SELECT s.category_id FROM splits s WHERE s.transaction_id = t.id ORDER BY s.sequence, s.id LIMIT 1) AS first_category_id,
               (SELECT ta.name FROM splits s JOIN accounts ta ON ta.id = s.transfer_account_id
