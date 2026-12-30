@@ -9,7 +9,8 @@ import type { Account, AccountKind } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
 
 const GROUPS: { kinds: AccountKind[]; title: string }[] = [
-  { kinds: ["cash", "bank"], title: t.kind_bank },
+  { kinds: ["bank"], title: t.kind_bank },
+  { kinds: ["cash"], title: t.kind_cash },
   { kinds: ["credit"], title: t.kind_credit },
   { kinds: ["investment"], title: t.kind_investment },
   { kinds: ["asset"], title: t.kind_asset },
