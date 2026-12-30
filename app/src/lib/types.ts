@@ -131,3 +131,24 @@ export interface Schedule {
   days_until: number;
   status: "overdue" | "due" | "upcoming" | "finished";
 }
+
+export interface BudgetItem {
+  category_id: number;
+  category: string;
+  type: "expense" | "income";
+  budget: number;
+  actual: number;
+  remaining: number;
+  avg_3m: number;
+}
+
+export interface BudgetMonth {
+  month: string;
+  from: string;
+  to: string;
+  days_in_month: number;
+  day: number;
+  totals: Record<"expense" | "income", { budget: number; actual: number; unbudgeted: number }>;
+  items: BudgetItem[];
+  unbudgeted: { category_id: number; category: string; type: "expense" | "income"; actual: number; avg_3m: number }[];
+}

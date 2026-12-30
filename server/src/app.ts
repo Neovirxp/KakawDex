@@ -32,6 +32,7 @@ import {
 } from "./ledger.js";
 import path from "node:path";
 import { backupNow, listBackups } from "./backup.js";
+import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
@@ -105,6 +106,17 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
   app.patch("/categories/:id", async (req) => updateCategory(db, idParam.parse(req.params).id, categoryPatch.parse(req.body)));
   app.post("/categories/:id/merge", async (req) => mergeCategory(db, idParam.parse(req.params).id, mergeInput.parse(req.body).into_id));
+  app.get("/budget", async (req) => {
+    const q = z.object({ month: monthParam.optional() }).parse(req.query);
+    return budgetMonth(db, q.month ?? today().slice(0, 7));
+  });
+  app.get("/budgets", async () => ({ budgets: listBudgets(db) }));
+  app.put("/budgets/:id", async (req) => setBudget(db, idParam.parse(req.params).id, budgetInput.parse(req.body).amount));
+  app.delete("/budgets/:id", async (req, reply) => {
+    deleteBudget(db, idParam.parse(req.params).id);
+    return reply.code(204).send();
+  });
+
   app.get("/schedules", async () => ({ schedules: listSchedules(db) }));
   app.get("/schedules/:id", async (req) => getSchedule(db, idParam.parse(req.params).id));
   app.post("/schedules", async (req, reply) => reply.code(201).send(createSchedule(db, scheduleInput.parse(req.body))));

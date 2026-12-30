@@ -281,6 +281,8 @@ export function mergeCategory(db: DB, id: number, intoId: number) {
     if (from.type !== into.type) throw new HttpError(400, `cannot merge a ${from.type} category into a ${into.type} category`);
     if (subtreeIds(db, id).has(intoId)) throw new HttpError(400, "cannot merge a category into one of its own subcategories");
     const moved = db.prepare("UPDATE splits SET category_id = ? WHERE category_id = ?").run(intoId, id).changes;
+    // A budget on the merged category moves to the target unless the target already has its own.
+    db.prepare("UPDATE OR IGNORE budgets SET category_id = ? WHERE category_id = ?").run(intoId, id);
     // Children move under the target; a same-named child there absorbs them instead.
     for (const child of db.prepare("SELECT id, name FROM categories WHERE parent_id = ?").all(id) as { id: number; name: string }[]) {
       const clash = db.prepare("SELECT id FROM categories WHERE parent_id = ? AND name = ? COLLATE NOCASE").get(intoId, child.name) as

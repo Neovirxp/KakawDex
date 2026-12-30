@@ -84,6 +84,11 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | GET | `/reports/net-worth?from=&to=&include_hidden=` | assets, liabilities and net worth at each month end |
 | GET | `/reports/payees?from=&to=&type=expense\|income` | totals by payee |
 | GET / POST | `/backup` | last backup and settings / back up now |
+| GET / POST | `/schedules` | recurring reminders with `status` (overdue, due, upcoming, finished) / create one |
+| GET / PUT / DELETE | `/schedules/:id` | one reminder |
+| POST | `/schedules/:id/enter` · `/schedules/:id/skip` | record this occurrence (body may override amount, date, splits; `client_id` makes it idempotent) or skip it; both advance `next_date` |
+| GET | `/budget?month=YYYY-MM` | budget vs actual for a month: spending counts toward the nearest budgeted category at or above it, the rest is listed as unbudgeted; includes a 3-month average per line |
+| GET · PUT / DELETE | `/budgets` · `/budgets/:category_id` | fixed monthly amount per category (no rollover) |
 
 A transaction is a list of splits. A split has either a `category_id` or a `transfer_account_id`. For a transfer split, the server creates and keeps in sync the mirror transaction in the other account.
 

@@ -98,3 +98,10 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(active, next_date);
+
+-- Monthly budget per category: a fixed amount that applies to every month.
+CREATE TABLE IF NOT EXISTS budgets (
+  category_id INTEGER PRIMARY KEY REFERENCES categories(id) ON DELETE CASCADE,
+  amount      INTEGER NOT NULL CHECK (amount > 0),  -- cents per month, same every month (no rollover)
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

@@ -32,7 +32,8 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: theme.bg },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: t.accounts, tabBarIcon: icon("$") }} />
+      <Tabs.Screen name="index" options={{ title: t.budget, tabBarIcon: icon("◔") }} />
+      <Tabs.Screen name="accounts" options={{ title: t.accounts, tabBarIcon: icon("$") }} />
       <Tabs.Screen name="schedules" options={{ title: t.schedules, tabBarIcon: icon("↻"), tabBarBadge: pending || undefined, tabBarBadgeStyle: { backgroundColor: theme.negative } }} />
       <Tabs.Screen name="reports" options={{ title: t.reports, tabBarIcon: icon("▤") }} />
       <Tabs.Screen name="settings" options={{ title: t.settings, tabBarIcon: icon("⚙") }} />

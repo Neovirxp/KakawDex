@@ -47,8 +47,17 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(active, next_date);
 `;
 
+const BUDGETS_DDL = `
+CREATE TABLE IF NOT EXISTS budgets (
+  category_id INTEGER PRIMARY KEY REFERENCES categories(id) ON DELETE CASCADE,
+  amount      INTEGER NOT NULL CHECK (amount > 0),  -- cents per month, same every month (no rollover)
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
 function migrate(db: DB) {
   db.exec(SCHEDULES_DDL);
+  db.exec(BUDGETS_DDL);
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   if (!cols.some((c) => c.name === "client_id")) {
     db.exec("ALTER TABLE transactions ADD COLUMN client_id TEXT");

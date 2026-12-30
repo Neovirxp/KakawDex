@@ -1,8 +1,10 @@
 import { Alert, Pressable, Text, View } from "react-native";
-import { useApp } from "../lib/app-context";
+import { router } from "expo-router";
+import { useApp, useFetch } from "../lib/app-context";
 import { t } from "../lib/i18n";
 import { discard } from "../lib/queue";
 import { useTheme } from "../lib/theme";
+import type { Schedule } from "../lib/types";
 import { Money } from "./ui";
 
 export function FabButton({ onPress, label }: { onPress: () => void; label?: string }) {
@@ -74,3 +76,21 @@ export function PendingBanner() {
 }
 
 export const STATUS_MARK: Record<string, string> = { uncleared: "", cleared: "c", reconciled: "R" };
+
+/** Banner on the home screen when recurring reminders are due; opens the Recurring tab. */
+export function RemindersBanner() {
+  const theme = useTheme();
+  const r = useFetch<{ schedules: Schedule[] }>("/schedules");
+  const pending = r.data?.schedules.filter((s) => s.status === "overdue" || s.status === "due").length ?? 0;
+  if (!pending) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push("/schedules")}
+      style={({ pressed }) => ({ marginHorizontal: 12, marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: theme.chip, flexDirection: "row", alignItems: "center", opacity: pressed ? 0.6 : 1 })}
+    >
+      <Text style={{ color: theme.text, flex: 1 }}>↻ {t.pendingReminders(pending)}</Text>
+      <Text style={{ color: theme.brand, fontSize: 18 }}>›</Text>
+    </Pressable>
+  );
+}
