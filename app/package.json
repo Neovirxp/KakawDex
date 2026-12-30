@@ -39,5 +39,8 @@
     "test": "vitest run"
   },
   "private": true,
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=22.13"
+  }
 }

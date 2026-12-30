@@ -48,7 +48,7 @@ Requires Python 3.9+ and nothing else.
 
 ## Running the server
 
-Requires Node.js 20+.
+Requires Node.js 22.13+ (see `.nvmrc`).
 
 ```bash
 cd server
@@ -93,7 +93,7 @@ cd server && npm test
 
 ## Running the app
 
-Requires Node.js 20+ and the **Expo Go** app on your phone (iOS or Android).
+Requires Node.js 22.13+ (see `.nvmrc`) and the **Expo Go** app on your phone (iOS or Android).
 
 ```bash
 cd app
