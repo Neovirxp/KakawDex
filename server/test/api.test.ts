@@ -195,6 +195,17 @@ describe("reports", () => {
     expect(leaf.body.items.map((i: any) => i.category)).toContain("Food & Dining:Groceries");
   });
 
+  it("totals spending by payee", async () => {
+    await ctx.call("POST", "/transactions", { account_id: checking, date: "2026-01-08", payee: "Market", splits: [{ amount: -1_000, category_id: ctx.cat("Groceries").id }] });
+    await ctx.call("POST", "/transactions", { account_id: card, date: "2026-01-09", payee: "market", splits: [{ amount: -500, category_id: ctx.cat("Groceries").id }] });
+    const { body } = await ctx.call("GET", "/reports/payees?from=2026-01-01&to=2026-01-31");
+    const market = body.items.find((i: any) => i.payee === "Market");
+    expect(market).toMatchObject({ total: 1_500, transaction_count: 2 });
+    expect(body.total).toBe(36_500); // 35,000 without payee + 1,500 at Market; the transfer is excluded
+    const txs = await ctx.call("GET", `/transactions?payee_id=${market.payee_id}&from=2026-01-01&to=2026-01-31`);
+    expect(txs.body.items.map((t: any) => t.amount).sort()).toEqual([-1_000, -500]);
+  });
+
   it("reports monthly cash flow without counting transfers", async () => {
     const { body } = await ctx.call("GET", "/reports/cashflow?from=2026-01-01&to=2026-02-28");
     expect(body.months).toEqual([

@@ -29,7 +29,7 @@ import {
   updateCategory,
   updateTransaction,
 } from "./ledger.js";
-import { cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
+import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -112,6 +112,7 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
       .object({
         account_id: z.coerce.number().int().positive().optional(),
         category_id: z.coerce.number().int().positive().optional(),
+        payee_id: z.coerce.number().int().positive().optional(),
         from: isoDate.optional(),
         to: isoDate.optional(),
         q: z.string().max(200).optional(),
@@ -151,6 +152,16 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
       })
       .parse(req.query);
     return spendingByCategory(db, { ...range(q), type: q.type, level: q.level, account_id: q.account_id });
+  });
+  app.get("/reports/payees", async (req) => {
+    const q = rangeQuery
+      .extend({
+        type: z.enum(["expense", "income"]).default("expense"),
+        account_id: z.coerce.number().int().positive().optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+      })
+      .parse(req.query);
+    return byPayee(db, { ...range(q), type: q.type, account_id: q.account_id, limit: q.limit });
   });
   app.get("/reports/cashflow", async (req) => cashflow(db, range(rangeQuery.parse(req.query))));
   app.get("/reports/net-worth", async (req) => {

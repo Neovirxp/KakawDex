@@ -67,6 +67,34 @@ export function spendingByCategory(
   return { ...opts, total: items.reduce((s, r) => s + r.total, 0), items };
 }
 
+/** Totals by payee over a date range (categorized income or expense only; transfers excluded). */
+export function byPayee(db: DB, opts: { from: string; to: string; type: "expense" | "income"; account_id?: number; limit?: number }) {
+  const sign = opts.type === "expense" ? -1 : 1;
+  const rows = db
+    .prepare(
+      `SELECT t.payee_id, coalesce(p.name, '') AS payee, sum(s.amount) AS total, count(DISTINCT t.id) AS transaction_count
+       FROM splits s
+       JOIN transactions t ON t.id = s.transaction_id
+       JOIN categories c ON c.id = s.category_id
+       LEFT JOIN payees p ON p.id = t.payee_id
+       WHERE c.type = @type AND s.transfer_account_id IS NULL
+         AND t.date BETWEEN @from AND @to
+         AND (@account_id IS NULL OR t.account_id = @account_id)
+       GROUP BY t.payee_id`,
+    )
+    .all({ from: opts.from, to: opts.to, type: opts.type, account_id: opts.account_id ?? null }) as {
+    payee_id: number | null;
+    payee: string;
+    total: number;
+    transaction_count: number;
+  }[];
+  const items = rows
+    .map((r) => ({ ...r, total: sign * r.total }))
+    .filter((r) => r.total !== 0)
+    .sort((a, b) => b.total - a.total);
+  return { ...opts, total: items.reduce((s, r) => s + r.total, 0), items: items.slice(0, opts.limit ?? 50) };
+}
+
 /** Income vs expenses per month. Transfers between your own accounts are excluded. */
 export function cashflow(db: DB, opts: { from: string; to: string }) {
   const rows = db

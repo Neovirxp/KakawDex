@@ -362,6 +362,7 @@ export interface ListFilters {
   to?: string;
   q?: string;
   category_id?: number;
+  payee_id?: number;
   status?: string;
   limit?: number;
   before?: { date: string; id: number };
@@ -378,6 +379,7 @@ export function listTransactions(db: DB, f: ListFilters) {
   if (f.from) (where.push("t.date >= @from"), (params.from = f.from));
   if (f.to) (where.push("t.date <= @to"), (params.to = f.to));
   if (f.status) (where.push("t.status = @status"), (params.status = f.status));
+  if (f.payee_id) (where.push("t.payee_id = @payee_id"), (params.payee_id = f.payee_id));
   if (f.q) {
     where.push(
       "(p.name LIKE @q OR t.memo LIKE @q OR t.check_number LIKE @q OR EXISTS (SELECT 1 FROM splits sq WHERE sq.transaction_id = t.id AND sq.memo LIKE @q))",
