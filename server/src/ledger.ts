@@ -1,0 +1,459 @@
+import { z } from "zod";
+import type { DB } from "./db.js";
+import { today } from "./db.js";
+
+// ---------------------------------------------------------------------------
+// Validation schemas (amounts are integer cents everywhere)
+// ---------------------------------------------------------------------------
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD");
+const cents = z.number().int().refine((n) => Math.abs(n) <= 1e13, "amount out of range");
+const optText = z.string().trim().max(1000).nullish().transform((s) => (s ? s : null));
+
+export const splitInput = z
+  .object({
+    amount: cents,
+    category_id: z.number().int().positive().nullish(),
+    transfer_account_id: z.number().int().positive().nullish(),
+    memo: optText,
+  })
+  .refine((s) => !(s.category_id && s.transfer_account_id), "a split is either a category or a transfer, not both");
+
+export const transactionInput = z.object({
+  account_id: z.number().int().positive(),
+  date: isoDate,
+  payee: z.string().trim().max(200).nullish(),
+  memo: optText,
+  check_number: z.string().trim().max(40).nullish().transform((s) => (s ? s : null)),
+  status: z.enum(["uncleared", "cleared", "reconciled"]).default("uncleared"),
+  client_id: z.string().trim().min(8).max(64).nullish(),
+  splits: z.array(splitInput).min(1).max(100),
+});
+export type TransactionInput = z.infer<typeof transactionInput>;
+
+export const accountInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  kind: z.enum(["bank", "cash", "credit", "asset", "liability", "investment"]),
+  active: z.boolean().default(true),
+  notes: optText,
+  opening_balance: cents.default(0),
+  opening_date: isoDate.optional(),
+});
+export const accountPatch = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  kind: z.enum(["bank", "cash", "credit", "asset", "liability", "investment"]).optional(),
+  active: z.boolean().optional(),
+  notes: optText.optional(),
+  sort_order: z.number().int().optional(),
+});
+
+export const categoryInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  type: z.enum(["income", "expense"]),
+  parent_id: z.number().int().positive().nullish(),
+});
+
+export class HttpError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lookups
+// ---------------------------------------------------------------------------
+
+function categoryPaths(db: DB): Map<number, string> {
+  const rows = db.prepare("SELECT id, name, parent_id FROM categories").all() as {
+    id: number;
+    name: string;
+    parent_id: number | null;
+  }[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out = new Map<number, string>();
+  const pathOf = (id: number, depth = 0): string => {
+    const r = byId.get(id)!;
+    if (r.parent_id == null || depth > 10) return r.name;
+    return `${pathOf(r.parent_id, depth + 1)}:${r.name}`;
+  };
+  for (const r of rows) out.set(r.id, pathOf(r.id));
+  return out;
+}
+
+function transferCategoryId(db: DB): number | null {
+  const r = db.prepare("SELECT id FROM categories WHERE type = 'transfer' ORDER BY id LIMIT 1").get() as
+    | { id: number }
+    | undefined;
+  return r?.id ?? null;
+}
+
+function requireAccount(db: DB, id: number) {
+  const a = db.prepare("SELECT id, name FROM accounts WHERE id = ?").get(id) as { id: number; name: string } | undefined;
+  if (!a) throw new HttpError(400, `account ${id} does not exist`);
+  return a;
+}
+
+function resolvePayee(db: DB, name: string | null | undefined): number | null {
+  if (!name) return null;
+  const found = db.prepare("SELECT id FROM payees WHERE name = ? COLLATE NOCASE").get(name) as { id: number } | undefined;
+  if (found) return found.id;
+  return Number(db.prepare("INSERT INTO payees(name) VALUES (?)").run(name).lastInsertRowid);
+}
+
+// ---------------------------------------------------------------------------
+// Accounts
+// ---------------------------------------------------------------------------
+
+export function listAccounts(db: DB, asOf = today()) {
+  return db
+    .prepare(
+      `SELECT a.id, a.name, a.kind, a.active, a.notes, a.sort_order,
+              coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date <= @asOf), 0) AS cash_balance,
+              coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date > @asOf), 0) AS future_amount,
+              coalesce((SELECT sum(round(units * price * 100)) FROM holdings h WHERE h.account_id = a.id), 0) AS holdings_value,
+              (SELECT count(*) FROM transactions t WHERE t.account_id = a.id) AS transaction_count
+       FROM accounts a ORDER BY a.active DESC, a.sort_order, a.name COLLATE NOCASE`,
+    )
+    .all({ asOf })
+    .map((r: any) => ({
+      ...r,
+      active: !!r.active,
+      // What Quicken shows in its sidebar: today's cash plus holdings at their last price.
+      balance: r.cash_balance + r.holdings_value,
+    }));
+}
+
+export function createAccount(db: DB, input: z.infer<typeof accountInput>) {
+  return db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM accounts WHERE name = ? COLLATE NOCASE").get(input.name)) {
+      throw new HttpError(409, `an account named "${input.name}" already exists`);
+    }
+    const order = (db.prepare("SELECT coalesce(max(sort_order), -1) + 1 AS n FROM accounts").get() as { n: number }).n;
+    const id = Number(
+      db
+        .prepare("INSERT INTO accounts(name, kind, active, notes, sort_order) VALUES (?,?,?,?,?)")
+        .run(input.name, input.kind, input.active ? 1 : 0, input.notes, order).lastInsertRowid,
+    );
+    if (input.opening_balance !== 0) {
+      createTransactionInner(db, {
+        account_id: id,
+        date: input.opening_date ?? today(),
+        payee: "Opening Balance",
+        memo: null,
+        check_number: null,
+        status: "reconciled",
+        splits: [{ amount: input.opening_balance, category_id: null, transfer_account_id: null, memo: null }],
+      });
+    }
+    return listAccounts(db).find((a) => a.id === id)!;
+  })();
+}
+
+export function updateAccount(db: DB, id: number, patch: z.infer<typeof accountPatch>) {
+  requireAccount(db, id);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    sets.push(`${k} = ?`);
+    vals.push(typeof v === "boolean" ? (v ? 1 : 0) : v);
+  }
+  if (sets.length) {
+    try {
+      db.prepare(`UPDATE accounts SET ${sets.join(", ")}, updated_at = datetime('now') WHERE id = ?`).run(...vals, id);
+    } catch (e: any) {
+      if (String(e.message).includes("UNIQUE")) throw new HttpError(409, "an account with that name already exists");
+      throw e;
+    }
+  }
+  return listAccounts(db).find((a) => a.id === id)!;
+}
+
+// ---------------------------------------------------------------------------
+// Categories & payees
+// ---------------------------------------------------------------------------
+
+export function listCategories(db: DB) {
+  const paths = categoryPaths(db);
+  return (
+    db
+      .prepare(
+        `SELECT c.id, c.name, c.parent_id, c.type, c.active,
+                (SELECT count(*) FROM splits s WHERE s.category_id = c.id) AS usage_count
+         FROM categories c`,
+      )
+      .all() as any[]
+  )
+    .map((c) => ({ ...c, active: !!c.active, path: paths.get(c.id)! }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export function createCategory(db: DB, input: z.infer<typeof categoryInput>) {
+  if (input.parent_id) {
+    const p = db.prepare("SELECT type FROM categories WHERE id = ?").get(input.parent_id) as { type: string } | undefined;
+    if (!p) throw new HttpError(400, `parent category ${input.parent_id} does not exist`);
+    if (p.type !== input.type) throw new HttpError(400, `a ${input.type} category cannot sit under a ${p.type} category`);
+  }
+  const dup = db
+    .prepare("SELECT 1 FROM categories WHERE name = ? COLLATE NOCASE AND parent_id IS ?")
+    .get(input.name, input.parent_id ?? null);
+  if (dup) throw new HttpError(409, "that category already exists");
+  const id = Number(
+    db
+      .prepare("INSERT INTO categories(name, type, parent_id) VALUES (?,?,?)")
+      .run(input.name, input.type, input.parent_id ?? null).lastInsertRowid,
+  );
+  return listCategories(db).find((c) => c.id === id)!;
+}
+
+export function listPayees(db: DB, q?: string, limit = 50) {
+  return db
+    .prepare(
+      `SELECT p.id, p.name, count(t.id) AS usage_count, max(t.date) AS last_used
+       FROM payees p LEFT JOIN transactions t ON t.payee_id = p.id
+       WHERE (@q IS NULL OR p.name LIKE '%' || @q || '%')
+       GROUP BY p.id ORDER BY last_used DESC NULLS LAST, p.name LIMIT @limit`,
+    )
+    .all({ q: q || null, limit });
+}
+
+// ---------------------------------------------------------------------------
+// Transactions
+// ---------------------------------------------------------------------------
+
+export function getTransaction(db: DB, id: number) {
+  const tx = db
+    .prepare(
+      `SELECT t.id, t.account_id, a.name AS account_name, t.date, t.amount, t.payee_id, p.name AS payee,
+              t.memo, t.check_number, t.status, t.is_investment, t.security, t.units, t.client_id,
+              t.created_at, t.updated_at
+       FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN payees p ON p.id = t.payee_id
+       WHERE t.id = ?`,
+    )
+    .get(id) as any;
+  if (!tx) return null;
+  const paths = categoryPaths(db);
+  const splits = (
+    db
+      .prepare(
+        `SELECT s.id, s.amount, s.category_id, s.transfer_account_id, ta.name AS transfer_account_name,
+                s.linked_split_id, ls.transaction_id AS linked_transaction_id, s.memo
+         FROM splits s LEFT JOIN accounts ta ON ta.id = s.transfer_account_id
+         LEFT JOIN splits ls ON ls.id = s.linked_split_id
+         WHERE s.transaction_id = ? ORDER BY s.sequence, s.id`,
+      )
+      .all(id) as any[]
+  ).map((s) => ({
+    ...s,
+    category: s.transfer_account_id ? null : s.category_id ? paths.get(s.category_id) ?? null : null,
+  }));
+  return { ...tx, is_investment: !!tx.is_investment, splits };
+}
+
+export interface ListFilters {
+  account_id?: number;
+  from?: string;
+  to?: string;
+  q?: string;
+  category_id?: number;
+  status?: string;
+  limit?: number;
+  before?: { date: string; id: number };
+}
+
+export function listTransactions(db: DB, f: ListFilters) {
+  const limit = Math.min(Math.max(f.limit ?? 100, 1), 500);
+  const where: string[] = [];
+  const params: Record<string, unknown> = { limit };
+  if (f.account_id) {
+    where.push("t.account_id = @account_id");
+    params.account_id = f.account_id;
+  }
+  if (f.from) (where.push("t.date >= @from"), (params.from = f.from));
+  if (f.to) (where.push("t.date <= @to"), (params.to = f.to));
+  if (f.status) (where.push("t.status = @status"), (params.status = f.status));
+  if (f.q) {
+    where.push(
+      "(p.name LIKE @q OR t.memo LIKE @q OR t.check_number LIKE @q OR EXISTS (SELECT 1 FROM splits sq WHERE sq.transaction_id = t.id AND sq.memo LIKE @q))",
+    );
+    params.q = `%${f.q}%`;
+  }
+  if (f.category_id) {
+    // include subcategories
+    where.push(`EXISTS (SELECT 1 FROM splits sc WHERE sc.transaction_id = t.id AND sc.category_id IN (
+      WITH RECURSIVE sub(id) AS (SELECT @category_id UNION ALL SELECT c.id FROM categories c JOIN sub ON c.parent_id = sub.id)
+      SELECT id FROM sub))`);
+    params.category_id = f.category_id;
+  }
+  if (f.before) {
+    where.push("(t.date < @bdate OR (t.date = @bdate AND t.id < @bid))");
+    params.bdate = f.before.date;
+    params.bid = f.before.id;
+  }
+  // Running balance only makes sense inside a single account's register.
+  const running = f.account_id
+    ? "(SELECT sum(amount) FROM transactions r WHERE r.account_id = t.account_id AND (r.date < t.date OR (r.date = t.date AND r.id <= t.id)))"
+    : "NULL";
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.account_id, a.name AS account_name, t.date, t.amount, p.name AS payee, t.memo,
+              t.check_number, t.status, t.is_investment, ${running} AS running_balance,
+              (SELECT count(*) FROM splits s WHERE s.transaction_id = t.id) AS split_count,
+              (SELECT s.category_id FROM splits s WHERE s.transaction_id = t.id ORDER BY s.sequence, s.id LIMIT 1) AS first_category_id,
+              (SELECT ta.name FROM splits s JOIN accounts ta ON ta.id = s.transfer_account_id
+                 WHERE s.transaction_id = t.id ORDER BY s.sequence, s.id LIMIT 1) AS first_transfer_account
+       FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN payees p ON p.id = t.payee_id
+       ${where.length ? "WHERE " + where.join(" AND ") : ""}
+       ORDER BY t.date DESC, t.id DESC LIMIT @limit`,
+    )
+    .all(params) as any[];
+  const paths = categoryPaths(db);
+  const items = rows.map(({ first_category_id, first_transfer_account, split_count, ...r }) => ({
+    ...r,
+    is_investment: !!r.is_investment,
+    split_count,
+    // One-line label for the register: "Food & Dining:Restaurants", "[Savings]" or "— Split —"
+    category_label:
+      split_count > 1
+        ? "— Split —"
+        : first_transfer_account
+          ? `[${first_transfer_account}]`
+          : first_category_id
+            ? paths.get(first_category_id) ?? null
+            : null,
+  }));
+  const last = items[items.length - 1];
+  return { items, next_cursor: items.length === limit && last ? `${last.date}_${last.id}` : null };
+}
+
+function insertSplitsWithMirrors(db: DB, txId: number, input: TransactionInput, payeeId: number | null) {
+  const transferCat = transferCategoryId(db);
+  const insSplit = db.prepare(
+    `INSERT INTO splits(transaction_id, category_id, amount, memo, transfer_account_id, sequence)
+     VALUES (?,?,?,?,?,?)`,
+  );
+  input.splits.forEach((s, i) => {
+    if (s.transfer_account_id) {
+      if (s.transfer_account_id === input.account_id) throw new HttpError(400, "cannot transfer to the same account");
+      requireAccount(db, s.transfer_account_id);
+    } else if (s.category_id) {
+      if (!db.prepare("SELECT 1 FROM categories WHERE id = ?").get(s.category_id)) {
+        throw new HttpError(400, `category ${s.category_id} does not exist`);
+      }
+    }
+    const splitId = Number(
+      insSplit.run(txId, s.transfer_account_id ? transferCat : s.category_id ?? null, s.amount, s.memo, s.transfer_account_id ?? null, i)
+        .lastInsertRowid,
+    );
+    if (s.transfer_account_id) {
+      // The other side of a transfer is its own transaction in the other account.
+      const mirrorTx = Number(
+        db
+          .prepare(
+            `INSERT INTO transactions(account_id, date, amount, payee_id, memo, status) VALUES (?,?,?,?,?, 'uncleared')`,
+          )
+          .run(s.transfer_account_id, input.date, -s.amount, payeeId, s.memo ?? input.memo).lastInsertRowid,
+      );
+      const mirrorSplit = Number(
+        db
+          .prepare(
+            `INSERT INTO splits(transaction_id, category_id, amount, memo, transfer_account_id, linked_split_id, sequence)
+             VALUES (?,?,?,?,?,?,0)`,
+          )
+          .run(mirrorTx, transferCat, -s.amount, s.memo, input.account_id, splitId).lastInsertRowid,
+      );
+      db.prepare("UPDATE splits SET linked_split_id = ? WHERE id = ?").run(mirrorSplit, splitId);
+    }
+  });
+}
+
+/** Removes the other side of every transfer in this transaction. */
+function removeMirrors(db: DB, txId: number) {
+  const linked = db
+    .prepare("SELECT id, linked_split_id FROM splits WHERE transaction_id = ? AND linked_split_id IS NOT NULL")
+    .all(txId) as { id: number; linked_split_id: number }[];
+  for (const { id, linked_split_id } of linked) {
+    const other = db.prepare("SELECT transaction_id FROM splits WHERE id = ?").get(linked_split_id) as
+      | { transaction_id: number }
+      | undefined;
+    db.prepare("UPDATE splits SET linked_split_id = NULL WHERE id IN (?, ?)").run(id, linked_split_id);
+    if (!other) continue;
+    db.prepare("DELETE FROM splits WHERE id = ?").run(linked_split_id);
+    const left = (db.prepare("SELECT count(*) AS n, coalesce(sum(amount),0) AS total FROM splits WHERE transaction_id = ?").get(
+      other.transaction_id,
+    ) as { n: number; total: number });
+    if (left.n === 0) db.prepare("DELETE FROM transactions WHERE id = ?").run(other.transaction_id);
+    else
+      db.prepare("UPDATE transactions SET amount = ?, updated_at = datetime('now') WHERE id = ?").run(
+        left.total,
+        other.transaction_id,
+      );
+  }
+}
+
+function createTransactionInner(db: DB, input: TransactionInput): number {
+  requireAccount(db, input.account_id);
+  const payeeId = resolvePayee(db, input.payee);
+  const amount = input.splits.reduce((sum, s) => sum + s.amount, 0);
+  const txId = Number(
+    db
+      .prepare(
+        `INSERT INTO transactions(account_id, date, amount, payee_id, memo, check_number, status, client_id)
+         VALUES (?,?,?,?,?,?,?,?)`,
+      )
+      .run(input.account_id, input.date, amount, payeeId, input.memo, input.check_number, input.status, input.client_id ?? null)
+      .lastInsertRowid,
+  );
+  insertSplitsWithMirrors(db, txId, input, payeeId);
+  return txId;
+}
+
+/** Creates a transaction. Repeating a request with the same client_id returns the original (offline retries). */
+export function createTransaction(db: DB, input: TransactionInput): { created: boolean; transaction: any } {
+  return db.transaction(() => {
+    if (input.client_id) {
+      const existing = db.prepare("SELECT id FROM transactions WHERE client_id = ?").get(input.client_id) as
+        | { id: number }
+        | undefined;
+      if (existing) return { created: false, transaction: getTransaction(db, existing.id) };
+    }
+    return { created: true, transaction: getTransaction(db, createTransactionInner(db, input)) };
+  })();
+}
+
+export function updateTransaction(db: DB, id: number, input: TransactionInput) {
+  return db.transaction(() => {
+    const current = db.prepare("SELECT id, client_id FROM transactions WHERE id = ?").get(id) as
+      | { id: number; client_id: string | null }
+      | undefined;
+    if (!current) throw new HttpError(404, "transaction not found");
+    requireAccount(db, input.account_id);
+    removeMirrors(db, id);
+    db.prepare("DELETE FROM splits WHERE transaction_id = ?").run(id);
+    const payeeId = resolvePayee(db, input.payee);
+    const amount = input.splits.reduce((sum, s) => sum + s.amount, 0);
+    db.prepare(
+      `UPDATE transactions SET account_id = ?, date = ?, amount = ?, payee_id = ?, memo = ?, check_number = ?,
+              status = ?, updated_at = datetime('now') WHERE id = ?`,
+    ).run(input.account_id, input.date, amount, payeeId, input.memo, input.check_number, input.status, id);
+    insertSplitsWithMirrors(db, id, input, payeeId);
+    return getTransaction(db, id);
+  })();
+}
+
+export function setTransactionStatus(db: DB, id: number, status: "uncleared" | "cleared" | "reconciled") {
+  const r = db.prepare("UPDATE transactions SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, id);
+  if (r.changes === 0) throw new HttpError(404, "transaction not found");
+  return getTransaction(db, id);
+}
+
+export function deleteTransaction(db: DB, id: number) {
+  db.transaction(() => {
+    if (!db.prepare("SELECT 1 FROM transactions WHERE id = ?").get(id)) throw new HttpError(404, "transaction not found");
+    removeMirrors(db, id);
+    db.prepare("DELETE FROM transactions WHERE id = ?").run(id);
+  })();
+}

@@ -38,88 +38,8 @@ CATEGORY_TYPE = {0: "transfer", 1: "expense", 2: "income"}
 # Quicken ZRECONCILESTATUS -> status. NULL/0 = uncleared, 1 = cleared, 2 = reconciled.
 STATUS = {None: "uncleared", 0: "uncleared", 1: "cleared", 2: "reconciled"}
 
-SCHEMA = """
-PRAGMA foreign_keys = ON;
+SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "db", "schema.sql")
 
-CREATE TABLE accounts (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL UNIQUE,
-    kind        TEXT NOT NULL CHECK (kind IN ('bank','cash','credit','asset','liability','investment')),
-    active      INTEGER NOT NULL DEFAULT 1,
-    notes       TEXT,
-    sort_order  INTEGER NOT NULL DEFAULT 0,
-    quicken_type TEXT,
-    quicken_pk  INTEGER UNIQUE,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE categories (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL,
-    parent_id   INTEGER REFERENCES categories(id),
-    type        TEXT NOT NULL CHECK (type IN ('income','expense','transfer')),
-    active      INTEGER NOT NULL DEFAULT 1,
-    quicken_pk  INTEGER UNIQUE,
-    UNIQUE (name, parent_id)
-);
-
-CREATE TABLE payees (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL UNIQUE,
-    quicken_pk  INTEGER UNIQUE
-);
-
-CREATE TABLE transactions (
-    id          INTEGER PRIMARY KEY,
-    account_id  INTEGER NOT NULL REFERENCES accounts(id),
-    date        TEXT NOT NULL,               -- YYYY-MM-DD
-    amount      INTEGER NOT NULL,            -- centavos, signed (+ inflow to account)
-    payee_id    INTEGER REFERENCES payees(id),
-    memo        TEXT,
-    check_number TEXT,
-    status      TEXT NOT NULL DEFAULT 'uncleared' CHECK (status IN ('uncleared','cleared','reconciled')),
-    is_investment INTEGER NOT NULL DEFAULT 0,
-    security    TEXT,                        -- investment only (kept for history)
-    units       REAL,                        -- investment only
-    quicken_pk  INTEGER UNIQUE,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX idx_tx_account_date ON transactions(account_id, date);
-CREATE INDEX idx_tx_date ON transactions(date);
-
--- Every transaction has >= 1 split; splits sum to the transaction amount.
--- A transfer split points at the other account and at its mirror split.
-CREATE TABLE splits (
-    id                  INTEGER PRIMARY KEY,
-    transaction_id      INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-    category_id         INTEGER REFERENCES categories(id),
-    amount              INTEGER NOT NULL,    -- centavos
-    memo                TEXT,
-    transfer_account_id INTEGER REFERENCES accounts(id),
-    linked_split_id     INTEGER REFERENCES splits(id),
-    sequence            INTEGER NOT NULL DEFAULT 0,
-    quicken_pk          INTEGER UNIQUE
-);
-CREATE INDEX idx_splits_tx ON splits(transaction_id);
-CREATE INDEX idx_splits_category ON splits(category_id);
-CREATE INDEX idx_splits_linked ON splits(linked_split_id);
-
--- Snapshot of investment positions at migration time (investments are out of v1 scope).
--- Quicken's displayed balance for an investment account = cash + sum(units * price).
-CREATE TABLE holdings (
-    id          INTEGER PRIMARY KEY,
-    account_id  INTEGER NOT NULL REFERENCES accounts(id),
-    security    TEXT NOT NULL,
-    units       REAL NOT NULL,
-    price       REAL NOT NULL,           -- pesos per unit
-    price_date  TEXT,
-    UNIQUE (account_id, security)
-);
-
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-"""
 
 
 def cents(x):
@@ -161,7 +81,8 @@ def migrate(src_pkg, out_db):
     src = sqlite3.connect(f"file:{tmp_copy}?mode=ro", uri=True)
 
     dst = sqlite3.connect(out_db)
-    dst.executescript(SCHEMA)
+    with open(SCHEMA_PATH) as f:
+        dst.executescript(f.read())
 
     # --- accounts -------------------------------------------------------
     acc_map = {}

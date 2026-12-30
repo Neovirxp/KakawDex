@@ -1,0 +1,204 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { openDb, today } from "../src/db.js";
+
+const TOKEN = "test-token-0123456789abcdef";
+const auth = { authorization: `Bearer ${TOKEN}` };
+
+function setup() {
+  const db = openDb(":memory:");
+  const app = buildApp(db, { token: TOKEN, corsOrigins: [] });
+  const call = async (method: string, url: string, payload?: unknown) => {
+    const res = await app.inject({ method: method as any, url, payload: payload as any, headers: auth });
+    return { status: res.statusCode, body: res.body ? res.json() : null };
+  };
+  const cat = (path: string) => db.prepare("SELECT id FROM categories WHERE name = ?").get(path.split(":").pop()) as { id: number };
+  return { db, app, call, cat };
+}
+
+type Ctx = ReturnType<typeof setup>;
+let ctx: Ctx;
+let checking: number;
+let savings: number;
+let card: number;
+
+async function balances() {
+  const { body } = await ctx.call("GET", "/accounts");
+  return Object.fromEntries(body.accounts.map((a: any) => [a.name, a.balance]));
+}
+
+beforeEach(async () => {
+  ctx = setup();
+  checking = (await ctx.call("POST", "/accounts", { name: "Checking", kind: "bank", opening_balance: 100_000 })).body.id;
+  savings = (await ctx.call("POST", "/accounts", { name: "Savings", kind: "bank" })).body.id;
+  card = (await ctx.call("POST", "/accounts", { name: "Card", kind: "credit" })).body.id;
+});
+
+describe("auth", () => {
+  it("rejects requests without the token and leaves /health open", async () => {
+    expect((await ctx.app.inject({ method: "GET", url: "/accounts" })).statusCode).toBe(401);
+    expect((await ctx.app.inject({ method: "GET", url: "/accounts", headers: { authorization: "Bearer wrong" } })).statusCode).toBe(401);
+    expect((await ctx.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+  });
+});
+
+describe("transactions", () => {
+  it("records an expense and updates the balance", async () => {
+    const r = await ctx.call("POST", "/transactions", {
+      account_id: checking, date: "2026-01-10", payee: "Grocery Store",
+      splits: [{ amount: -25_050, category_id: ctx.cat("Groceries").id }],
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.splits[0].category).toBe("Food & Dining:Groceries");
+    expect((await balances()).Checking).toBe(100_000 - 25_050);
+  });
+
+  it("validates input", async () => {
+    const r = await ctx.call("POST", "/transactions", { account_id: checking, date: "10/01/2026", splits: [] });
+    expect(r.status).toBe(400);
+    const bad = await ctx.call("POST", "/transactions", { account_id: 999, date: "2026-01-10", splits: [{ amount: 1 }] });
+    expect(bad.status).toBe(400);
+  });
+
+  it("is idempotent on client_id (offline retries do not duplicate)", async () => {
+    const body = { account_id: checking, date: "2026-01-10", client_id: "phone-abc-123", splits: [{ amount: -1_000 }] };
+    const first = await ctx.call("POST", "/transactions", body);
+    const second = await ctx.call("POST", "/transactions", body);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+    expect((await balances()).Checking).toBe(99_000);
+  });
+
+  it("excludes future-dated transactions from today's balance", async () => {
+    await ctx.call("POST", "/transactions", { account_id: checking, date: "2999-12-31", splits: [{ amount: -50_000 }] });
+    const { body } = await ctx.call("GET", "/accounts");
+    const acc = body.accounts.find((a: any) => a.name === "Checking");
+    expect(acc.balance).toBe(100_000);
+    expect(acc.future_amount).toBe(-50_000);
+  });
+
+  it("returns a running balance in an account register", async () => {
+    await ctx.call("POST", "/transactions", { account_id: savings, date: "2026-02-01", splits: [{ amount: 10_000 }] });
+    await ctx.call("POST", "/transactions", { account_id: savings, date: "2026-03-01", splits: [{ amount: -4_000 }] });
+    await ctx.call("POST", "/transactions", { account_id: savings, date: "2026-01-01", splits: [{ amount: 1_000 }] });
+    const { body } = await ctx.call("GET", `/transactions?account_id=${savings}`);
+    expect(body.items.map((t: any) => [t.date, t.running_balance])).toEqual([
+      ["2026-03-01", 7_000], ["2026-02-01", 11_000], ["2026-01-01", 1_000],
+    ]);
+  });
+
+  it("paginates with a cursor", async () => {
+    for (let i = 1; i <= 5; i++) {
+      await ctx.call("POST", "/transactions", { account_id: savings, date: `2026-01-0${i}`, splits: [{ amount: i }] });
+    }
+    const p1 = await ctx.call("GET", `/transactions?account_id=${savings}&limit=2`);
+    const p2 = await ctx.call("GET", `/transactions?account_id=${savings}&limit=2&cursor=${p1.body.next_cursor}`);
+    expect(p1.body.items.map((t: any) => t.amount)).toEqual([5, 4]);
+    expect(p2.body.items.map((t: any) => t.amount)).toEqual([3, 2]);
+  });
+});
+
+describe("transfers", () => {
+  it("creates the mirror side, edits it in place and removes it on delete", async () => {
+    const r = await ctx.call("POST", "/transactions", {
+      account_id: checking, date: "2026-01-15", splits: [{ amount: -30_000, transfer_account_id: savings }],
+    });
+    expect(r.status).toBe(201);
+    expect(await balances()).toMatchObject({ Checking: 70_000, Savings: 30_000 });
+    const mirrorId = r.body.splits[0].linked_transaction_id;
+    const mirror = (await ctx.call("GET", `/transactions/${mirrorId}`)).body;
+    expect(mirror.account_name).toBe("Savings");
+    expect(mirror.splits[0].transfer_account_name).toBe("Checking");
+
+    await ctx.call("PUT", `/transactions/${r.body.id}`, {
+      account_id: checking, date: "2026-01-15", splits: [{ amount: -40_000, transfer_account_id: savings }],
+    });
+    expect(await balances()).toMatchObject({ Checking: 60_000, Savings: 40_000 });
+    // the mirror is replaced, not duplicated
+    expect((ctx.db.prepare("SELECT count(*) AS n FROM transactions WHERE account_id = ?").get(savings) as any).n).toBe(1);
+
+    await ctx.call("DELETE", `/transactions/${r.body.id}`);
+    expect(await balances()).toMatchObject({ Checking: 100_000, Savings: 0 });
+  });
+
+  it("keeps a split transaction consistent when its transfer side is deleted", async () => {
+    const r = await ctx.call("POST", "/transactions", {
+      account_id: card, date: "2026-01-20", payee: "Store",
+      splits: [
+        { amount: -8_000, category_id: ctx.cat("Clothing").id },
+        { amount: -2_000, transfer_account_id: checking, memo: "paid part from checking" },
+      ],
+    });
+    expect(r.body.amount).toBe(-10_000);
+    expect(await balances()).toMatchObject({ Card: -10_000, Checking: 102_000 });
+    await ctx.call("DELETE", `/transactions/${r.body.splits[1].linked_transaction_id}`);
+    const after = (await ctx.call("GET", `/transactions/${r.body.id}`)).body;
+    expect(after.amount).toBe(-8_000);
+    expect(after.splits).toHaveLength(1);
+    expect(await balances()).toMatchObject({ Card: -8_000, Checking: 100_000 });
+  });
+
+  it("rejects a transfer to the same account", async () => {
+    const r = await ctx.call("POST", "/transactions", {
+      account_id: checking, date: "2026-01-15", splits: [{ amount: -1, transfer_account_id: checking }],
+    });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("reports", () => {
+  beforeEach(async () => {
+    const post = (b: any) => ctx.call("POST", "/transactions", b);
+    await post({ account_id: checking, date: "2026-01-05", splits: [{ amount: 500_000, category_id: ctx.cat("Salary").id }] });
+    await post({ account_id: checking, date: "2026-01-06", splits: [{ amount: -20_000, category_id: ctx.cat("Groceries").id }] });
+    await post({ account_id: card, date: "2026-01-07", splits: [{ amount: -15_000, category_id: ctx.cat("Restaurants").id }] });
+    await post({ account_id: checking, date: "2026-02-03", splits: [{ amount: -5_000, category_id: ctx.cat("Fuel").id }] });
+    await post({ account_id: checking, date: "2026-01-20", splits: [{ amount: -15_000, transfer_account_id: card }] });
+  });
+
+  it("rolls spending up to top-level categories and ignores transfers", async () => {
+    const { body } = await ctx.call("GET", "/reports/spending?from=2026-01-01&to=2026-02-28");
+    expect(body.items).toEqual([
+      expect.objectContaining({ category: "Food & Dining", total: 35_000 }),
+      expect.objectContaining({ category: "Auto & Transport", total: 5_000 }),
+    ]);
+    expect(body.total).toBe(40_000);
+    const leaf = await ctx.call("GET", "/reports/spending?from=2026-01-01&to=2026-02-28&level=leaf");
+    expect(leaf.body.items.map((i: any) => i.category)).toContain("Food & Dining:Groceries");
+  });
+
+  it("reports monthly cash flow without counting transfers", async () => {
+    const { body } = await ctx.call("GET", "/reports/cashflow?from=2026-01-01&to=2026-02-28");
+    expect(body.months).toEqual([
+      { month: "2026-01", income: 500_000, expenses: 35_000, net: 465_000, uncategorized: 0 },
+      { month: "2026-02", income: 0, expenses: 5_000, net: -5_000, uncategorized: 0 },
+    ]);
+  });
+
+  it("tracks net worth at month end with liabilities negative", async () => {
+    const { body } = await ctx.call("GET", "/reports/net-worth?from=2025-12-01&to=2026-02-28");
+    // opening balances are dated today, so they fall outside this range
+    expect(body.points.map((p: any) => p.net_worth)).toEqual([0, 465_000, 460_000]);
+    const jan = body.points[1];
+    expect(jan.liabilities).toBe(0); // card charge paid off by the transfer
+    expect(jan.assets).toBe(465_000);
+  });
+
+  it("leaves hidden accounts out of net worth unless asked", async () => {
+    await ctx.call("PATCH", `/accounts/${card}`, { active: false });
+    const visible = (await ctx.call("GET", "/reports/net-worth?from=2026-01-01&to=2026-01-31")).body.points[0];
+    const all = (await ctx.call("GET", "/reports/net-worth?from=2026-01-01&to=2026-01-31&include_hidden=true")).body.points[0];
+    expect(visible.net_worth).toBe(465_000); // checking only; card is hidden (balance 0 here)
+    expect(all.net_worth).toBe(465_000);
+    await ctx.call("POST", "/transactions", { account_id: card, date: "2026-01-25", splits: [{ amount: -7_000 }] });
+    const v2 = (await ctx.call("GET", "/reports/net-worth?from=2026-01-01&to=2026-01-31")).body.points[0];
+    const a2 = (await ctx.call("GET", "/reports/net-worth?from=2026-01-01&to=2026-01-31&include_hidden=true")).body.points[0];
+    expect(v2.net_worth).toBe(465_000);
+    expect(a2.net_worth).toBe(458_000);
+  });
+});
+
+it("today() is a YYYY-MM-DD local date", () => {
+  expect(today(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+});

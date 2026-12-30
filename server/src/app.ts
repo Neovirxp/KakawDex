@@ -1,0 +1,144 @@
+import crypto from "node:crypto";
+import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import { z, ZodError } from "zod";
+import type { Config } from "./config.js";
+import type { DB } from "./db.js";
+import { today } from "./db.js";
+import {
+  HttpError,
+  accountInput,
+  accountPatch,
+  categoryInput,
+  createAccount,
+  createCategory,
+  createTransaction,
+  deleteTransaction,
+  getTransaction,
+  listAccounts,
+  listCategories,
+  listPayees,
+  listTransactions,
+  setTransactionStatus,
+  transactionInput,
+  updateAccount,
+  updateTransaction,
+} from "./ledger.js";
+import { cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+const rangeQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), months: z.coerce.number().int().min(1).max(600).optional() });
+
+function range(q: z.infer<typeof rangeQuery>) {
+  const d = defaultRange(q.months ?? 12, q.to ?? today());
+  return { from: q.from ?? d.from, to: q.to ?? d.to };
+}
+
+/** Constant-time bearer token check. */
+function tokenMatches(header: string | undefined, token: string): boolean {
+  if (!header?.startsWith("Bearer ")) return false;
+  const given = Buffer.from(header.slice(7));
+  const expected = Buffer.from(token);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, opts: { logger?: boolean } = {}): FastifyInstance {
+  const app = Fastify({
+    logger: opts.logger ? { redact: ["req.headers.authorization"] } : false,
+    bodyLimit: 1024 * 1024,
+  });
+
+  if (config.corsOrigins.length) app.register(cors, { origin: config.corsOrigins });
+
+  app.addHook("onRequest", async (req, reply) => {
+    if (req.method === "OPTIONS" || req.url === "/health") return;
+    if (!tokenMatches(req.headers.authorization, config.token)) {
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+  });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: "invalid request", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+    }
+    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+    const status = (err as any).statusCode;
+    if (status && status < 500) return reply.code(status).send({ error: (err as Error).message });
+    app.log.error(err);
+    return reply.code(500).send({ error: "internal error" });
+  });
+
+  app.get("/health", async () => ({ ok: true, name: "kakawdex", version: "0.1.0" }));
+
+  // --- accounts ---------------------------------------------------------------
+  app.get("/accounts", async (req) => {
+    const q = z.object({ as_of: isoDate.optional() }).parse(req.query);
+    const accounts = listAccounts(db, q.as_of);
+    return { as_of: q.as_of ?? today(), accounts };
+  });
+  app.post("/accounts", async (req, reply) => reply.code(201).send(createAccount(db, accountInput.parse(req.body))));
+  app.patch("/accounts/:id", async (req) => updateAccount(db, idParam.parse(req.params).id, accountPatch.parse(req.body)));
+
+  // --- categories & payees -----------------------------------------------------
+  app.get("/categories", async () => ({ categories: listCategories(db) }));
+  app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
+  app.get("/payees", async (req) => {
+    const q = z.object({ q: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query);
+    return { payees: listPayees(db, q.q, q.limit) };
+  });
+
+  // --- transactions --------------------------------------------------------------
+  app.get("/transactions", async (req) => {
+    const q = z
+      .object({
+        account_id: z.coerce.number().int().positive().optional(),
+        category_id: z.coerce.number().int().positive().optional(),
+        from: isoDate.optional(),
+        to: isoDate.optional(),
+        q: z.string().max(200).optional(),
+        status: z.enum(["uncleared", "cleared", "reconciled"]).optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+        cursor: z.string().regex(/^\d{4}-\d{2}-\d{2}_\d+$/).optional(),
+      })
+      .parse(req.query);
+    const before = q.cursor ? { date: q.cursor.split("_")[0], id: Number(q.cursor.split("_")[1]) } : undefined;
+    return listTransactions(db, { ...q, before });
+  });
+  app.get("/transactions/:id", async (req, reply) => {
+    const tx = getTransaction(db, idParam.parse(req.params).id);
+    return tx ?? reply.code(404).send({ error: "transaction not found" });
+  });
+  app.post("/transactions", async (req, reply) => {
+    const { created, transaction } = createTransaction(db, transactionInput.parse(req.body));
+    return reply.code(created ? 201 : 200).send(transaction);
+  });
+  app.put("/transactions/:id", async (req) => updateTransaction(db, idParam.parse(req.params).id, transactionInput.parse(req.body)));
+  app.patch("/transactions/:id/status", async (req) => {
+    const body = z.object({ status: z.enum(["uncleared", "cleared", "reconciled"]) }).parse(req.body);
+    return setTransactionStatus(db, idParam.parse(req.params).id, body.status);
+  });
+  app.delete("/transactions/:id", async (req, reply) => {
+    deleteTransaction(db, idParam.parse(req.params).id);
+    return reply.code(204).send();
+  });
+
+  // --- reports --------------------------------------------------------------------
+  app.get("/reports/spending", async (req) => {
+    const q = rangeQuery
+      .extend({
+        type: z.enum(["expense", "income"]).default("expense"),
+        level: z.enum(["top", "leaf"]).default("top"),
+        account_id: z.coerce.number().int().positive().optional(),
+      })
+      .parse(req.query);
+    return spendingByCategory(db, { ...range(q), type: q.type, level: q.level, account_id: q.account_id });
+  });
+  app.get("/reports/cashflow", async (req) => cashflow(db, range(rangeQuery.parse(req.query))));
+  app.get("/reports/net-worth", async (req) => {
+    const q = rangeQuery.extend({ include_hidden: z.enum(["true", "false"]).optional() }).parse(req.query);
+    return netWorth(db, { ...range(q), include_hidden: q.include_hidden === "true" });
+  });
+
+  return app;
+}

@@ -13,9 +13,9 @@ Early development.
 | Piece | State |
 |---|---|
 | Quicken 2017 (Mac) importer | Working |
-| API server | Planned |
+| API server | Working |
 | Mobile app (React Native / Expo) | Planned |
-| Reports | Planned |
+| Reports | API working, app screens planned |
 
 v1 scope: accounts, register (transactions, splits, transfers, cleared/reconciled status) and reports. Budgets, scheduled transactions and full investment tracking come later.
 
@@ -45,6 +45,51 @@ python3 -I migration/migrate.py "/path/to/Your Data.quicken2017" data/kakawdex.d
 - Scheduled reminders are not imported yet.
 
 Requires Python 3.9+ and nothing else.
+
+## Running the server
+
+Requires Node.js 20+.
+
+```bash
+cd server
+npm install
+cp .env.example .env      # then set KAKAWDEX_TOKEN (npm run token) and KAKAWDEX_HOST
+npm run dev               # or: npm run build && npm start
+```
+
+With no database file, the server creates one with a default set of categories. To use your Quicken history, run the importer first.
+
+To reach the server from your phone over Tailscale, set `KAKAWDEX_HOST` to the machine's Tailscale IP (`tailscale ip -4`). The server listens only on that interface, and every request needs the bearer token.
+
+### API
+
+All amounts are integer cents. Every endpoint except `/health` needs `Authorization: Bearer <KAKAWDEX_TOKEN>`.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/accounts` | accounts with today's balance (`balance` = cash + holdings, like Quicken's sidebar), `future_amount` |
+| POST / PATCH | `/accounts`, `/accounts/:id` | create (optional opening balance) / rename, hide, reorder |
+| GET / POST | `/categories` | nested categories with full `path` |
+| GET | `/payees?q=` | for autocomplete, most recent first |
+| GET | `/transactions?account_id=&from=&to=&q=&category_id=&status=&limit=&cursor=` | register, newest first, running balance when filtered by account |
+| GET / PUT / DELETE | `/transactions/:id` | full transaction with splits |
+| POST | `/transactions` | create; send a `client_id` so offline retries are idempotent |
+| PATCH | `/transactions/:id/status` | uncleared / cleared / reconciled |
+| GET | `/reports/spending?from=&to=&type=expense\|income&level=top\|leaf` | totals by category |
+| GET | `/reports/cashflow?from=&to=` | income vs expenses per month (transfers excluded) |
+| GET | `/reports/net-worth?from=&to=&include_hidden=` | assets, liabilities and net worth at each month end |
+
+A transaction is a list of splits. A split has either a `category_id` or a `transfer_account_id`. For a transfer split, the server creates and keeps in sync the mirror transaction in the other account.
+
+```json
+{ "account_id": 1, "date": "2026-01-10", "payee": "Grocery Store", "client_id": "8f0c…",
+  "splits": [{ "amount": -25050, "category_id": 12 }] }
+```
+
+```bash
+cd server && npm test
+```
 
 ## Data model
 

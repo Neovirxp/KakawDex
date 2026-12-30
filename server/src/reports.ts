@@ -1,0 +1,151 @@
+import type { DB } from "./db.js";
+import { today } from "./db.js";
+
+/** Inclusive list of YYYY-MM between two dates. */
+function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  let [y, m] = from.slice(0, 7).split("-").map(Number);
+  const [ty, tm] = to.slice(0, 7).split("-").map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    m++;
+    if (m > 12) (m = 1), y++;
+  }
+  return out;
+}
+
+function monthEnd(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${ym}-${String(d).padStart(2, "0")}`;
+}
+
+export function defaultRange(months = 12, end = today()): { from: string; to: string } {
+  const [y, m] = end.split("-").map(Number);
+  const start = new Date(Date.UTC(y, m - months, 1));
+  return { from: start.toISOString().slice(0, 10), to: end };
+}
+
+/**
+ * Totals by category over a date range. Expenses are returned as positive numbers.
+ * `level=top` rolls subcategories into their top-level parent; `level=leaf` keeps them apart.
+ */
+export function spendingByCategory(
+  db: DB,
+  opts: { from: string; to: string; type: "expense" | "income"; level: "top" | "leaf"; account_id?: number },
+) {
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE tree(id, top_id) AS (
+         SELECT id, id FROM categories WHERE parent_id IS NULL
+         UNION ALL SELECT c.id, tree.top_id FROM categories c JOIN tree ON c.parent_id = tree.id)
+       SELECT ${opts.level === "top" ? "tree.top_id" : "c.id"} AS category_id,
+              sum(s.amount) AS total, count(DISTINCT t.id) AS transaction_count
+       FROM splits s
+       JOIN transactions t ON t.id = s.transaction_id
+       JOIN categories c ON c.id = s.category_id
+       JOIN tree ON tree.id = c.id
+       WHERE c.type = @type AND s.transfer_account_id IS NULL
+         AND t.date BETWEEN @from AND @to
+         AND (@account_id IS NULL OR t.account_id = @account_id)
+       GROUP BY 1`,
+    )
+    .all({ ...opts, account_id: opts.account_id ?? null }) as { category_id: number; total: number; transaction_count: number }[];
+
+  const names = new Map(
+    (db.prepare("SELECT id, name, parent_id FROM categories").all() as any[]).map((c) => [c.id, c]),
+  );
+  const label = (id: number): string => {
+    const c = names.get(id);
+    return c.parent_id ? `${label(c.parent_id)}:${c.name}` : c.name;
+  };
+  const sign = opts.type === "expense" ? -1 : 1;
+  const items = rows
+    .map((r) => ({ category_id: r.category_id, category: label(r.category_id), total: sign * r.total, transaction_count: r.transaction_count }))
+    .filter((r) => r.total !== 0)
+    .sort((a, b) => b.total - a.total);
+  return { ...opts, total: items.reduce((s, r) => s + r.total, 0), items };
+}
+
+/** Income vs expenses per month. Transfers between your own accounts are excluded. */
+export function cashflow(db: DB, opts: { from: string; to: string }) {
+  const rows = db
+    .prepare(
+      `SELECT substr(t.date, 1, 7) AS month,
+              sum(CASE WHEN c.type = 'income' THEN s.amount ELSE 0 END) AS income,
+              sum(CASE WHEN c.type = 'expense' THEN -s.amount ELSE 0 END) AS expenses,
+              sum(CASE WHEN c.id IS NULL AND s.transfer_account_id IS NULL THEN s.amount ELSE 0 END) AS uncategorized
+       FROM splits s
+       JOIN transactions t ON t.id = s.transaction_id
+       LEFT JOIN categories c ON c.id = s.category_id
+       WHERE s.transfer_account_id IS NULL AND t.date BETWEEN @from AND @to
+       GROUP BY 1`,
+    )
+    .all(opts) as { month: string; income: number; expenses: number; uncategorized: number }[];
+  const byMonth = new Map(rows.map((r) => [r.month, r]));
+  const months = monthsBetween(opts.from, opts.to).map((month) => {
+    const r = byMonth.get(month) ?? { income: 0, expenses: 0, uncategorized: 0 };
+    return { month, income: r.income, expenses: r.expenses, net: r.income - r.expenses, uncategorized: r.uncategorized };
+  });
+  const sum = (k: "income" | "expenses" | "net") => months.reduce((s, m) => s + m[k], 0);
+  return { ...opts, totals: { income: sum("income"), expenses: sum("expenses"), net: sum("net") }, months };
+}
+
+/**
+ * Net worth at each month end. Investment holdings are only known as a snapshot (units x last
+ * price), so for history they are approximated: each holding counts from the month of its
+ * account's first investment transaction. Without this, cash spent buying them would show as a
+ * loss until the current month.
+ */
+export function netWorth(db: DB, opts: { from: string; to: string; include_hidden?: boolean }) {
+  // Like Quicken's sidebar, hidden (inactive) accounts are left out unless asked for.
+  const accounts = db
+    .prepare("SELECT id, kind FROM accounts WHERE active = 1 OR @all = 1")
+    .all({ all: opts.include_hidden ? 1 : 0 }) as { id: number; kind: string }[];
+  const kind = new Map(accounts.map((a) => [a.id, a.kind]));
+  const months = monthsBetween(opts.from, opts.to);
+
+  // Balance per account before the range, then monthly deltas inside it.
+  const opening = new Map<number, number>();
+  for (const r of db
+    .prepare("SELECT account_id, sum(amount) AS bal FROM transactions WHERE date < @start GROUP BY 1")
+    .all({ start: `${months[0]}-01` }) as { account_id: number; bal: number }[]) {
+    opening.set(r.account_id, r.bal);
+  }
+  const deltas = db
+    .prepare(
+      `SELECT account_id, substr(date, 1, 7) AS month, sum(amount) AS delta FROM transactions
+       WHERE date BETWEEN @start AND @end GROUP BY 1, 2`,
+    )
+    .all({ start: `${months[0]}-01`, end: opts.to }) as { account_id: number; month: string; delta: number }[];
+  const holdings = db
+    .prepare(
+      `SELECT h.account_id, round(h.units * h.price * 100) AS v,
+              (SELECT substr(min(t.date), 1, 7) FROM transactions t WHERE t.account_id = h.account_id AND t.is_investment = 1) AS since
+       FROM holdings h`,
+    )
+    .all() as { account_id: number; v: number; since: string | null }[];
+  const currentMonth = today().slice(0, 7);
+
+  const bal = new Map(opening);
+  const points = months.map((month) => {
+    for (const d of deltas) if (d.month === month) bal.set(d.account_id, (bal.get(d.account_id) ?? 0) + d.delta);
+    const withHoldings = new Map(bal);
+    let holdingsEstimated = false;
+    for (const h of holdings) {
+      if (month < (h.since ?? currentMonth)) continue;
+      withHoldings.set(h.account_id, (withHoldings.get(h.account_id) ?? 0) + h.v);
+      if (month < currentMonth) holdingsEstimated = true;
+    }
+    let assets = 0;
+    let liabilities = 0;
+    for (const [id, b] of withHoldings) {
+      if (!kind.has(id)) continue;
+      const k = kind.get(id);
+      if (k === "credit" || k === "liability") liabilities += b;
+      else assets += b;
+    }
+    return { month, date: monthEnd(month) > opts.to ? opts.to : monthEnd(month), assets, liabilities, net_worth: assets + liabilities, holdings_estimated: holdingsEstimated };
+  });
+  return { ...opts, include_hidden: !!opts.include_hidden, points };
+}
