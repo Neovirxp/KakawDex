@@ -14,8 +14,8 @@ Early development.
 |---|---|
 | Quicken 2017 (Mac) importer | Working |
 | API server | Working |
-| Mobile app (React Native / Expo) | Planned |
-| Reports | API working, app screens planned |
+| Mobile app (React Native / Expo) | Working (Expo Go) |
+| Reports | Working |
 
 v1 scope: accounts, register (transactions, splits, transfers, cleared/reconciled status) and reports. Budgets, scheduled transactions and full investment tracking come later.
 
@@ -90,6 +90,31 @@ A transaction is a list of splits. A split has either a `category_id` or a `tran
 ```bash
 cd server && npm test
 ```
+
+## Running the app
+
+Requires Node.js 20+ and the **Expo Go** app on your phone (iOS or Android).
+
+```bash
+cd app
+npm install
+npx expo start
+```
+
+Scan the QR that Expo prints with your phone. Your phone must be able to reach your computer (same Wi-Fi, or over Tailscale: `REACT_NATIVE_PACKAGER_HOSTNAME=$(tailscale ip -4) npx expo start`).
+
+On first launch the app asks for your server. On the server, run `npm run pair` and scan the QR it shows. It holds the server address and token.
+
+What the app does:
+
+- **Accounts:** grouped like Quicken's sidebar, with net worth, scheduled (future-dated) amounts and hidden accounts.
+- **Register:** each account's transactions with a running balance, search and infinite scroll. Long-press toggles cleared.
+- **Quick entry:** expense, income or transfer, with payee autocomplete that remembers the last category used.
+- **Offline capture:** with no connection, a new transaction is saved on the phone and synced later, with no duplicates.
+- **Reports:** net worth over time, spending by category, income vs expenses.
+- Spanish or English, following the phone's language. Light and dark mode.
+
+> Expo Go can talk to the server over plain HTTP. Installable builds (iOS ATS, Android cleartext rules) need HTTPS: put the server behind [`tailscale serve`](https://tailscale.com/kb/1312/serve), which gives it a valid certificate on your tailnet, and pair with `npm run pair -- --url https://<machine>.<tailnet>.ts.net`.
 
 ## Data model
 

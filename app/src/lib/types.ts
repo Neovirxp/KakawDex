@@ -1,0 +1,112 @@
+// Shapes returned by the KakawDex server. All amounts are integer cents.
+
+export type AccountKind = "bank" | "cash" | "credit" | "asset" | "liability" | "investment";
+export type Status = "uncleared" | "cleared" | "reconciled";
+
+export interface Account {
+  id: number;
+  name: string;
+  kind: AccountKind;
+  active: boolean;
+  notes: string | null;
+  sort_order: number;
+  cash_balance: number;
+  future_amount: number;
+  holdings_value: number;
+  balance: number;
+  transaction_count: number;
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  type: "income" | "expense" | "transfer";
+  active: boolean;
+  path: string;
+  usage_count: number;
+}
+
+export interface Payee {
+  id: number;
+  name: string;
+  usage_count: number;
+  last_used: string | null;
+  last_amount: number | null;
+  last_category_id: number | null;
+  last_category: string | null;
+  last_transfer_account_id: number | null;
+}
+
+export interface RegisterRow {
+  id: number;
+  account_id: number;
+  account_name: string;
+  date: string;
+  amount: number;
+  payee: string | null;
+  memo: string | null;
+  check_number: string | null;
+  status: Status;
+  is_investment: boolean;
+  running_balance: number | null;
+  split_count: number;
+  category_label: string | null;
+}
+
+export interface Split {
+  id?: number;
+  amount: number;
+  category_id: number | null;
+  transfer_account_id: number | null;
+  transfer_account_name?: string | null;
+  linked_transaction_id?: number | null;
+  category?: string | null;
+  memo: string | null;
+}
+
+export interface Transaction {
+  id: number;
+  account_id: number;
+  account_name: string;
+  date: string;
+  amount: number;
+  payee: string | null;
+  memo: string | null;
+  check_number: string | null;
+  status: Status;
+  is_investment: boolean;
+  security: string | null;
+  units: number | null;
+  client_id: string | null;
+  splits: Split[];
+}
+
+export interface TransactionInput {
+  account_id: number;
+  date: string;
+  payee?: string | null;
+  memo?: string | null;
+  check_number?: string | null;
+  status?: Status;
+  client_id?: string;
+  splits: Omit<Split, "id" | "transfer_account_name" | "linked_transaction_id" | "category">[];
+}
+
+export interface SpendingReport {
+  from: string;
+  to: string;
+  total: number;
+  items: { category_id: number; category: string; total: number; transaction_count: number }[];
+}
+export interface CashflowReport {
+  from: string;
+  to: string;
+  totals: { income: number; expenses: number; net: number };
+  months: { month: string; income: number; expenses: number; net: number; uncategorized: number }[];
+}
+export interface NetWorthReport {
+  from: string;
+  to: string;
+  points: { month: string; date: string; assets: number; liabilities: number; net_worth: number; holdings_estimated: boolean }[];
+}
