@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "token": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64url'))\"",
-    "pair": "tsx --env-file-if-exists=.env src/pair.ts"
+    "pair": "tsx --env-file-if-exists=.env src/pair.ts",
+    "backup": "tsx --env-file-if-exists=.env src/backup-cli.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

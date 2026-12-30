@@ -70,15 +70,20 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | GET | `/health` | liveness |
 | GET | `/accounts` | accounts with today's balance (`balance` = cash + holdings, like Quicken's sidebar), `future_amount` |
 | POST / PATCH | `/accounts`, `/accounts/:id` | create (optional opening balance) / rename, hide, reorder |
-| GET / POST | `/categories` | nested categories with full `path` |
+| DELETE | `/accounts/:id` | only while the account has no transactions (otherwise hide it) |
+| GET / POST | `/categories` | nested categories with full `path`, in tree order |
+| PATCH | `/categories/:id` | rename, move under another parent, hide |
+| POST | `/categories/:id/merge` | `{into_id}`: move its lines and subcategories into another category, then delete it |
 | GET | `/payees?q=` | for autocomplete, most recent first |
-| GET | `/transactions?account_id=&from=&to=&q=&category_id=&status=&limit=&cursor=` | register, newest first, running balance when filtered by account |
+| GET | `/transactions?account_id=&from=&to=&q=&category_id=&payee_id=&status=&sort=&limit=&cursor=` | register (newest first by default; `sort=date_desc\|date_asc\|amount_desc\|amount_asc\|payee_asc`), running balance when filtered by account, `category_amount` when filtered by category |
 | GET / PUT / DELETE | `/transactions/:id` | full transaction with splits |
 | POST | `/transactions` | create; send a `client_id` so offline retries are idempotent |
 | PATCH | `/transactions/:id/status` | uncleared / cleared / reconciled |
 | GET | `/reports/spending?from=&to=&type=expense\|income&level=top\|leaf` | totals by category |
 | GET | `/reports/cashflow?from=&to=` | income vs expenses per month (transfers excluded) |
 | GET | `/reports/net-worth?from=&to=&include_hidden=` | assets, liabilities and net worth at each month end |
+| GET | `/reports/payees?from=&to=&type=expense\|income` | totals by payee |
+| GET / POST | `/backup` | last backup and settings / back up now |
 
 A transaction is a list of splits. A split has either a `category_id` or a `transfer_account_id`. For a transfer split, the server creates and keeps in sync the mirror transaction in the other account.
 
@@ -90,6 +95,26 @@ A transaction is a list of splits. A split has either a `category_id` or a `tran
 ```bash
 cd server && npm test
 ```
+
+## Backups
+
+Set `KAKAWDEX_BACKUP_DIR` in `server/.env` to a folder that is copied off the machine (Dropbox, iCloud Drive):
+
+```
+KAKAWDEX_BACKUP_DIR="~/Library/CloudStorage/Dropbox/KakawDex Backups"
+KAKAWDEX_BACKUP_KEEP=30     # daily files kept
+KAKAWDEX_BACKUP_HOURS=24    # how often the running server backs up
+```
+
+The server backs up shortly after it starts and then on that interval; `npm run backup` (in `server/`)
+makes one on demand, and the app's Settings shows the last backup with a "Back up now" button.
+Each backup is `kakawdex-YYYY-MM-DD.db`: SQLite's online backup of the live database, checked
+(`quick_check` and a transaction count against the live database) and written under a temporary
+name before it appears, so a synced folder never uploads a partial file. It is a single
+self-contained SQLite file. Only files named like that are ever pruned.
+
+To restore: stop the server, copy the backup over `data/kakawdex.db` (remove any
+`kakawdex.db-wal` / `kakawdex.db-shm` next to it), and start the server again.
 
 ## Running the app
 

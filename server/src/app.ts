@@ -30,6 +30,8 @@ import {
   updateCategory,
   updateTransaction,
 } from "./ledger.js";
+import path from "node:path";
+import { backupNow, listBackups } from "./backup.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -49,7 +51,7 @@ function tokenMatches(header: string | undefined, token: string): boolean {
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
-export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, opts: { logger?: boolean } = {}): FastifyInstance {
+export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> & Partial<Pick<Config, "backup">>, opts: { logger?: boolean } = {}): FastifyInstance {
   const app = Fastify({
     logger: opts.logger ? { redact: ["req.headers.authorization"] } : false,
     bodyLimit: 1024 * 1024,
@@ -102,6 +104,17 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins">, 
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
   app.patch("/categories/:id", async (req) => updateCategory(db, idParam.parse(req.params).id, categoryPatch.parse(req.body)));
   app.post("/categories/:id/merge", async (req) => mergeCategory(db, idParam.parse(req.params).id, mergeInput.parse(req.body).into_id));
+  const backup = config.backup ?? { dir: null, keep: 30, everyHours: 24 };
+  app.get("/backup", async () => {
+    const files = listBackups(backup.dir);
+    // Only the folder's name: the app has no use for the server's full path.
+    return { enabled: !!backup.dir, folder: backup.dir ? path.basename(backup.dir) : null, keep: backup.keep, count: files.length, last: files[0] ?? null };
+  });
+  app.post("/backup", async () => {
+    if (!backup.dir) throw new HttpError(409, "backups are not configured on the server (KAKAWDEX_BACKUP_DIR)");
+    const r = await backupNow(db, backup);
+    return { file: r.file, at: r.at, bytes: r.bytes, transactions: r.transactions };
+  });
   app.get("/payees", async (req) => {
     const q = z.object({ q: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query);
     return { payees: listPayees(db, q.q, q.limit) };

@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +11,7 @@ export interface Config {
   token: string;
   dbPath: string;
   corsOrigins: string[];
+  backup: { dir: string | null; keep: number; everyHours: number };
 }
 
 /** Reads configuration from environment variables (see server/.env.example). */
@@ -24,6 +26,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`KAKAWDEX_PORT is not a valid port: ${env.KAKAWDEX_PORT}`);
   }
+  const keep = Number(env.KAKAWDEX_BACKUP_KEEP ?? 30);
+  const everyHours = Number(env.KAKAWDEX_BACKUP_HOURS ?? 24);
+  if (!Number.isInteger(keep) || keep < 1) throw new Error(`KAKAWDEX_BACKUP_KEEP must be a whole number ≥ 1: ${env.KAKAWDEX_BACKUP_KEEP}`);
+  if (!(everyHours > 0)) throw new Error(`KAKAWDEX_BACKUP_HOURS must be greater than 0: ${env.KAKAWDEX_BACKUP_HOURS}`);
+  const backupDir = env.KAKAWDEX_BACKUP_DIR?.trim();
   return {
     // Default to loopback: exposing the server is an explicit choice (e.g. your Tailscale IP).
     host: env.KAKAWDEX_HOST ?? "127.0.0.1",
@@ -34,5 +41,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
+    backup: {
+      // "~/..." is allowed so the folder can point into Dropbox without hard-coding a home path.
+      dir: backupDir ? path.resolve(REPO_ROOT, backupDir.replace(/^~(?=$|\/)/, os.homedir())) : null,
+      keep,
+      everyHours,
+    },
   };
 }
