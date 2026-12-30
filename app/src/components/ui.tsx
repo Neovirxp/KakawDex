@@ -87,6 +87,7 @@ export function Field({ label, error, ...props }: TextInputProps & { label: stri
       <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{label}</Text>
       <TextInput
         placeholderTextColor={theme.muted}
+        accessibilityLabel={label}
         {...props}
         style={[styles.input, { color: theme.text, borderColor: error ? theme.negative : theme.border, backgroundColor: theme.card }, props.style]}
       />

@@ -20,6 +20,15 @@ beforeEach(async () => {
 });
 
 describe("categories", () => {
+  it("lists categories in tree order, children right after their parent", async () => {
+    const auto = (await call("POST", "/categories", { name: "Auto", type: "expense" })).body.id;
+    await call("POST", "/categories", { name: "Gas", type: "expense", parent_id: auto });
+    const paths: string[] = (await call("GET", "/categories")).body.categories.map((c: any) => c.path);
+    const i = paths.indexOf("Auto");
+    expect(paths[i + 1]).toBe("Auto:Gas");
+    expect(paths.indexOf("Auto & Transport")).toBeGreaterThan(i + 1);
+  });
+
   it("renames, moves and hides a category", async () => {
     const id = (await call("POST", "/categories", { name: "Snacks", type: "expense" })).body.id;
     const r = await call("PATCH", `/categories/${id}`, { name: "Treats", parent_id: cat("Food & Dining"), active: false });

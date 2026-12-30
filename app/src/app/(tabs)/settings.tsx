@@ -1,8 +1,10 @@
 import Constants from "expo-constants";
-import { Alert, ScrollView, Switch, Text, View } from "react-native";
+import { router } from "expo-router";
+import { Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { PendingBanner } from "../../components/shared";
 import { Button, Card } from "../../components/ui";
 import { useApp } from "../../lib/app-context";
+import { confirm } from "../../lib/confirm";
 import { useLock } from "../../lib/lock";
 import { t } from "../../lib/i18n";
 import { useTheme } from "../../lib/theme";
@@ -20,6 +22,25 @@ export default function Settings() {
           {config?.url}
         </Text>
       </Card>
+      <Card style={{ marginTop: 12, padding: 0 }}>
+        {(
+          [
+            ["/manage/accounts", t.manageAccounts],
+            ["/manage/categories", t.manageCategories],
+          ] as const
+        ).map(([href, label], i) => (
+          <Pressable
+            key={href}
+            accessibilityRole="button"
+            onPress={() => router.push(href)}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", padding: 16, borderTopWidth: i ? 0.5 : 0, borderTopColor: theme.border, opacity: pressed ? 0.6 : 1 })}
+          >
+            <Text style={{ color: theme.text, fontSize: 16, flex: 1 }}>{label}</Text>
+            <Text style={{ color: theme.muted, fontSize: 20 }}>›</Text>
+          </Pressable>
+        ))}
+      </Card>
+      <Text style={{ color: theme.muted, fontSize: 12, marginTop: 6, marginLeft: 4 }}>{t.manageHint}</Text>
       {lock.available ? (
         <Card style={{ marginTop: 12 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -34,12 +55,9 @@ export default function Settings() {
         title={t.disconnect}
         kind="danger"
         style={{ marginTop: 12 }}
-        onPress={() =>
-          Alert.alert(t.disconnect, t.disconnectConfirm, [
-            { text: t.cancel, style: "cancel" },
-            { text: t.disconnect, style: "destructive", onPress: disconnect },
-          ])
-        }
+        onPress={async () => {
+          if (await confirm(t.disconnect, t.disconnectConfirm, t.disconnect)) disconnect();
+        }}
       />
       <Text style={{ color: theme.muted, textAlign: "center", marginTop: 24, fontSize: 12 }}>
         KakawDex {t.version} {Constants.expoConfig?.version ?? ""} · GPL-3.0

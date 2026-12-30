@@ -121,3 +121,64 @@ export function AccountPicker({ visible, onClose, onPick, accounts }: { visible:
     </Modal>
   );
 }
+
+export interface Option {
+  key: string;
+  label: string;
+  /** shown greyed before the label, e.g. the parent path */
+  prefix?: string;
+  muted?: boolean;
+}
+
+/** Searchable full-screen list of arbitrary options. */
+export function OptionPicker({ visible, onClose, onPick, title, options }: { visible: boolean; onClose: () => void; onPick: (o: Option) => void; title: string; options: Option[] }) {
+  const theme = useTheme();
+  const [q, setQ] = useState("");
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return needle ? options.filter((o) => `${o.prefix ?? ""} ${o.label}`.toLowerCase().includes(needle)) : options;
+  }, [options, q]);
+  const close = () => {
+    setQ("");
+    onClose();
+  };
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16 }}>
+          <Text style={{ color: theme.text, fontSize: 18, fontWeight: "600", flex: 1 }}>{title}</Text>
+          <Pressable onPress={close} hitSlop={8}>
+            <Text style={{ color: theme.brand, fontSize: 16 }}>{t.cancel}</Text>
+          </Pressable>
+        </View>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder={t.search}
+          placeholderTextColor={theme.muted}
+          autoCorrect={false}
+          style={{ margin: 12, height: 42, borderRadius: 10, paddingHorizontal: 12, backgroundColor: theme.chip, color: theme.text, fontSize: 16 }}
+        />
+        <FlatList
+          data={shown}
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={(o) => o.key}
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => {
+                setQ("");
+                onPick(item);
+              }}
+              style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 14, backgroundColor: pressed ? theme.chip : "transparent", borderBottomWidth: 0.5, borderBottomColor: theme.border })}
+            >
+              <Text style={{ color: item.muted ? theme.muted : theme.text, fontSize: 16 }}>
+                {item.prefix ? <Text style={{ color: theme.muted }}>{item.prefix} › </Text> : null}
+                {item.label}
+              </Text>
+            </Pressable>
+          )}
+        />
+      </SafeAreaView>
+    </Modal>
+  );
+}

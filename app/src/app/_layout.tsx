@@ -32,6 +32,10 @@ function RootStack() {
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
         <Stack.Screen name="report/[kind]" options={{ title: t.reports }} />
         <Stack.Screen name="report/transactions" options={{ title: t.transactions }} />
+        <Stack.Screen name="manage/accounts" options={{ title: t.manageAccounts }} />
+        <Stack.Screen name="manage/account" options={{ title: t.editAccount }} />
+        <Stack.Screen name="manage/categories" options={{ title: t.manageCategories }} />
+        <Stack.Screen name="manage/category" options={{ title: t.editCategory }} />
         <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction }} />
       </Stack>
     </ThemeProvider>

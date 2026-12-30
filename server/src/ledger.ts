@@ -183,6 +183,17 @@ export function updateAccount(db: DB, id: number, patch: z.infer<typeof accountP
 // Categories & payees
 // ---------------------------------------------------------------------------
 
+/** Tree order: compare level by level, so "Auto:Gas" stays with "Auto" instead of after "Auto & Transport". */
+function comparePaths(a: string, b: string) {
+  const x = a.split(":");
+  const y = b.split(":");
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const c = x[i].localeCompare(y[i], undefined, { sensitivity: "base" });
+    if (c) return c;
+  }
+  return x.length - y.length;
+}
+
 export function listCategories(db: DB) {
   const paths = categoryPaths(db);
   return (
@@ -195,7 +206,7 @@ export function listCategories(db: DB) {
       .all() as any[]
   )
     .map((c) => ({ ...c, active: !!c.active, path: paths.get(c.id)! }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => comparePaths(a.path, b.path));
 }
 
 export function createCategory(db: DB, input: z.infer<typeof categoryInput>) {
