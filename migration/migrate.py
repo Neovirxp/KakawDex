@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time migration: Quicken 2017 (Mac) data file -> finanzas SQLite database.
+"""One-time migration: Quicken 2017 (Mac) data file -> KakawDex SQLite database.
 
 Usage:
     python3 -I migrate.py "<path to .quicken2017 package>" <output .db>
