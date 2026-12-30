@@ -55,9 +55,23 @@ CREATE TABLE IF NOT EXISTS budgets (
 );
 `;
 
+const RECONCILIATIONS_DDL = `
+CREATE TABLE IF NOT EXISTS reconciliations (
+  id              INTEGER PRIMARY KEY,
+  account_id      INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  statement_date  TEXT NOT NULL,              -- YYYY-MM-DD, the statement's ending date
+  ending_balance  INTEGER NOT NULL,           -- cents, as the account shows it (credit cards negative)
+  adjustment_id   INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+  reconciled_count INTEGER NOT NULL,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_reconciliations_account ON reconciliations(account_id, statement_date);
+`;
+
 function migrate(db: DB) {
   db.exec(SCHEDULES_DDL);
   db.exec(BUDGETS_DDL);
+  db.exec(RECONCILIATIONS_DDL);
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   if (!cols.some((c) => c.name === "client_id")) {
     db.exec("ALTER TABLE transactions ADD COLUMN client_id TEXT");

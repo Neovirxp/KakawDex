@@ -98,6 +98,9 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | POST | `/schedules/:id/enter` · `/schedules/:id/skip` | record this occurrence (body may override amount, date, splits; `client_id` makes it idempotent) or skip it; both advance `next_date` |
 | GET | `/budget?month=YYYY-MM` | budget vs actual for a month: spending counts toward the nearest budgeted category at or above it, the rest is listed as unbudgeted; includes a 3-month average per line |
 | GET · PUT / DELETE | `/budgets` · `/budgets/:category_id` | fixed monthly amount per category (no rollover) |
+| GET | `/accounts/:id/reconcile?through=YYYY-MM-DD` | reconciled and cleared balances, last statement, and the unreconciled transactions up to that date (plus later cleared ones) |
+| POST | `/accounts/:id/status` | `{ids, status: cleared\|uncleared}`: mark many at once; reconciled ones are left alone |
+| POST | `/accounts/:id/reconcile` | `{statement_date, ending_balance, adjust}`: when the cleared balance equals the statement, turn every cleared transaction into reconciled; with `adjust: true` a "Balance Adjustment" covers the difference first. Otherwise 409 |
 
 A transaction is a list of splits. A split has either a `category_id` or a `transfer_account_id`. For a transfer split, the server creates and keeps in sync the mirror transaction in the other account.
 
@@ -129,6 +132,10 @@ self-contained SQLite file. Only files named like that are ever pruned.
 
 To restore: stop the server, copy the backup over `data/kakawdex.db` (remove any
 `kakawdex.db-wal` / `kakawdex.db-shm` next to it), and start the server again.
+
+## Reconciling
+
+Like Quicken: open an account and choose **Reconcile**. Enter the statement's ending date and balance (for credit cards, the amount owed as shown on the statement), then tick each transaction that appears on it. When the difference is zero, **Finish** turns them into reconciled (`R`). Marks are saved as you go, so you can finish later. If you can't find the difference, you can finish with a "Balance Adjustment" transaction for it.
 
 ## Desktop (web)
 

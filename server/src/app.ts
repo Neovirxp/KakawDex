@@ -36,6 +36,7 @@ import {
 import { backupNow, listBackups } from "./backup.js";
 import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
+import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -135,6 +136,11 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
   });
 
   // --- categories & payees -----------------------------------------------------
+  app.get("/accounts/:id/reconcile", async (req) =>
+    reconcileState(db, idParam.parse(req.params).id, reconcileQuery.parse(req.query).through),
+  );
+  app.post("/accounts/:id/reconcile", async (req) => finishReconcile(db, idParam.parse(req.params).id, finishInput.parse(req.body)));
+  app.post("/accounts/:id/status", async (req) => setStatuses(db, idParam.parse(req.params).id, bulkStatusInput.parse(req.body)));
   app.get("/categories", async () => ({ categories: listCategories(db) }));
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
   app.patch("/categories/:id", async (req) => updateCategory(db, idParam.parse(req.params).id, categoryPatch.parse(req.body)));

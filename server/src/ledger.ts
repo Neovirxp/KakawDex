@@ -542,7 +542,7 @@ function removeMirrors(db: DB, txId: number) {
   }
 }
 
-function createTransactionInner(db: DB, input: TransactionInput): number {
+export function createTransactionInner(db: DB, input: TransactionInput): number {
   requireAccount(db, input.account_id);
   const payeeId = resolvePayee(db, input.payee);
   const amount = input.splits.reduce((sum, s) => sum + s.amount, 0);

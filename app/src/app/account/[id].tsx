@@ -92,12 +92,24 @@ export default function Register() {
   }
 
   const openTx = (row: RegisterRow) => router.push({ pathname: "/transaction/edit", params: { id: String(row.id) } });
+  const reconcile = () => router.push({ pathname: "/account/reconcile", params: { id: String(accountId), name: account?.name ?? name ?? "" } });
   const newTx = () => router.push({ pathname: "/transaction/edit", params: { account_id: String(accountId) } });
   const showBalance = sort.startsWith("date");
 
   return (
     <View style={{ flex: 1 }}>
-      <Stack.Screen options={{ title: account?.name ?? name ?? "" }} />
+      <Stack.Screen
+        options={{
+          title: account?.name ?? name ?? "",
+          headerRight: desktop
+            ? undefined
+            : () => (
+                <Pressable onPress={reconcile} hitSlop={10} accessibilityRole="button">
+                  <Text style={{ color: theme.brand, fontSize: 16, fontWeight: "600" }}>{t.reconcile}</Text>
+                </Pressable>
+              ),
+        }}
+      />
       {desktop ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 16, paddingBottom: 10 }}>
           {account ? (
@@ -115,6 +127,7 @@ export default function Register() {
             style={{ flex: 1, maxWidth: 360, height: 36, borderRadius: 8, paddingHorizontal: 12, backgroundColor: theme.chip, color: theme.text, fontSize: 14 }}
           />
           <View style={{ flex: 1 }} />
+          <Button title={t.reconcile} kind="secondary" onPress={reconcile} style={{ paddingHorizontal: 18, height: 38 }} />
           <Button title={`+ ${t.newTransaction}`} onPress={newTx} style={{ paddingHorizontal: 18, height: 38 }} />
         </View>
       ) : null}
