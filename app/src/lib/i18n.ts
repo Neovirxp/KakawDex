@@ -79,6 +79,11 @@ const en = {
   error: "Error",
   retry: "Retry",
   version: "Version",
+  lockApp: "Require Face ID / fingerprint",
+  lockHint: "Asks when the app opens and after a minute in the background. Your device passcode works as a fallback.",
+  locked: "Locked",
+  unlock: "Unlock",
+  unlockPrompt: "Unlock KakawDex",
 };
 
 type Dict = typeof en;
@@ -162,6 +167,11 @@ const es: Dict = {
   error: "Error",
   retry: "Reintentar",
   version: "Versión",
+  lockApp: "Pedir Face ID / huella",
+  lockHint: "Se pide al abrir la app y después de un minuto en segundo plano. El código del teléfono sirve como respaldo.",
+  locked: "Bloqueada",
+  unlock: "Desbloquear",
+  unlockPrompt: "Desbloquear KakawDex",
 };
 
 export const t: Dict = getLocales()[0]?.languageCode === "es" ? es : en;

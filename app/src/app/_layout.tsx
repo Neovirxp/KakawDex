@@ -2,6 +2,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useColorScheme } from "react-native";
 import { AppProvider } from "../lib/app-context";
+import { LockProvider } from "../lib/lock";
 import { t } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 
@@ -38,7 +39,9 @@ function RootStack() {
 export default function RootLayout() {
   return (
     <AppProvider>
-      <RootStack />
+      <LockProvider>
+        <RootStack />
+      </LockProvider>
     </AppProvider>
   );
 }

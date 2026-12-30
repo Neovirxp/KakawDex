@@ -36,7 +36,13 @@
           "microphonePermission": false
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "KakawDex uses Face ID to keep your finances private."
+        }
+      ]
     ],
     "scheme": "kakawdex",
     "experiments": {
