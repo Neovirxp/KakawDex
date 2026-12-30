@@ -28,7 +28,27 @@ export function openDb(dbPath: string): DB {
 }
 
 /** Forward-only schema upgrades for databases created by older versions. */
+const SCHEDULES_DDL = `
+CREATE TABLE IF NOT EXISTS schedules (
+  id          INTEGER PRIMARY KEY,
+  account_id  INTEGER NOT NULL REFERENCES accounts(id),
+  payee_id    INTEGER REFERENCES payees(id),
+  memo        TEXT,
+  amount      INTEGER NOT NULL,             -- cents, = sum of splits
+  splits      TEXT NOT NULL,                -- JSON [{amount, category_id, transfer_account_id, memo}]
+  frequency   TEXT NOT NULL CHECK (frequency IN ('weekly','biweekly','semimonthly','monthly','quarterly','yearly')),
+  next_date   TEXT NOT NULL,                -- YYYY-MM-DD of the next reminder
+  anchor_day  INTEGER NOT NULL,             -- day of month it was set for, so the 31st survives short months
+  end_date    TEXT,                         -- last allowed date (inclusive), NULL = no end
+  active      INTEGER NOT NULL DEFAULT 1,
+  quicken_pk  INTEGER,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_next ON schedules(active, next_date);
+`;
+
 function migrate(db: DB) {
+  db.exec(SCHEDULES_DDL);
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   if (!cols.some((c) => c.name === "client_id")) {
     db.exec("ALTER TABLE transactions ADD COLUMN client_id TEXT");

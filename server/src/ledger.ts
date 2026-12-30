@@ -73,7 +73,7 @@ export class HttpError extends Error {
 // Lookups
 // ---------------------------------------------------------------------------
 
-function categoryPaths(db: DB): Map<number, string> {
+export function categoryPaths(db: DB): Map<number, string> {
   const rows = db.prepare("SELECT id, name, parent_id FROM categories").all() as {
     id: number;
     name: string;
@@ -97,13 +97,13 @@ function transferCategoryId(db: DB): number | null {
   return r?.id ?? null;
 }
 
-function requireAccount(db: DB, id: number) {
+export function requireAccount(db: DB, id: number) {
   const a = db.prepare("SELECT id, name FROM accounts WHERE id = ?").get(id) as { id: number; name: string } | undefined;
   if (!a) throw new HttpError(400, `account ${id} does not exist`);
   return a;
 }
 
-function resolvePayee(db: DB, name: string | null | undefined): number | null {
+export function resolvePayee(db: DB, name: string | null | undefined): number | null {
   if (!name) return null;
   const found = db.prepare("SELECT id FROM payees WHERE name = ? COLLATE NOCASE").get(name) as { id: number } | undefined;
   if (found) return found.id;

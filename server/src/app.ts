@@ -32,6 +32,7 @@ import {
 } from "./ledger.js";
 import path from "node:path";
 import { backupNow, listBackups } from "./backup.js";
+import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -104,6 +105,20 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
   app.patch("/categories/:id", async (req) => updateCategory(db, idParam.parse(req.params).id, categoryPatch.parse(req.body)));
   app.post("/categories/:id/merge", async (req) => mergeCategory(db, idParam.parse(req.params).id, mergeInput.parse(req.body).into_id));
+  app.get("/schedules", async () => ({ schedules: listSchedules(db) }));
+  app.get("/schedules/:id", async (req) => getSchedule(db, idParam.parse(req.params).id));
+  app.post("/schedules", async (req, reply) => reply.code(201).send(createSchedule(db, scheduleInput.parse(req.body))));
+  app.put("/schedules/:id", async (req) => updateSchedule(db, idParam.parse(req.params).id, scheduleInput.parse(req.body)));
+  app.delete("/schedules/:id", async (req, reply) => {
+    deleteSchedule(db, idParam.parse(req.params).id);
+    return reply.code(204).send();
+  });
+  app.post("/schedules/:id/skip", async (req) => skipSchedule(db, idParam.parse(req.params).id));
+  app.post("/schedules/:id/enter", async (req, reply) => {
+    const r = enterSchedule(db, idParam.parse(req.params).id, enterInput.parse(req.body ?? {}));
+    return reply.code(r.created ? 201 : 200).send(r);
+  });
+
   const backup = config.backup ?? { dir: null, keep: 30, everyHours: 24 };
   app.get("/backup", async () => {
     const files = listBackups(backup.dir);
