@@ -151,6 +151,10 @@ const en = {
   moveDown: "Move down",
   couldNotSave: "Couldn't save",
   nameRequired: "Name is required",
+  arrange: "Arrange",
+  arrangeAccounts: "Accounts",
+  moveGroupUp: "Move group up",
+  moveGroupDown: "Move group down",
 };
 
 type Dict = typeof en;
@@ -306,6 +310,10 @@ const es: Dict = {
   moveDown: "Bajar",
   couldNotSave: "No se pudo guardar",
   nameRequired: "Falta el nombre",
+  arrange: "Ordenar",
+  arrangeAccounts: "Cuentas",
+  moveGroupUp: "Subir grupo",
+  moveGroupDown: "Bajar grupo",
 };
 
 export const t: Dict = getLocales()[0]?.languageCode === "es" ? es : en;

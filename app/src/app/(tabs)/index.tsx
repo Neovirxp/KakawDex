@@ -5,37 +5,41 @@ import { FabButton, PendingBanner } from "../../components/shared";
 import { ErrorBox, Loading, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { t } from "../../lib/i18n";
-import type { Account, AccountKind } from "../../lib/types";
+import { GROUPS, useAccountGroups } from "../../lib/account-groups";
+import type { Account } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
-
-const GROUPS: { kinds: AccountKind[]; title: string }[] = [
-  { kinds: ["bank"], title: t.kind_bank },
-  { kinds: ["cash"], title: t.kind_cash },
-  { kinds: ["credit"], title: t.kind_credit },
-  { kinds: ["investment"], title: t.kind_investment },
-  { kinds: ["asset"], title: t.kind_asset },
-  { kinds: ["liability"], title: t.kind_liability },
-];
 
 export default function Accounts() {
   const theme = useTheme();
   const { invalidate, sync } = useApp();
   const { data, error, loading, reload } = useFetch<{ as_of: string; accounts: Account[] }>("/accounts");
   const [showHidden, setShowHidden] = useState(false);
+  const groups = useAccountGroups();
 
   const { sections, netWorth, hiddenCount } = useMemo(() => {
     const accounts = data?.accounts ?? [];
     const visible = accounts.filter((a) => a.active || showHidden);
-    const sections = GROUPS.map((g) => {
-      const items = visible.filter((a) => g.kinds.includes(a.kind));
-      return { title: g.title, total: items.filter((a) => a.active).reduce((s, a) => s + a.balance, 0), data: items };
-    }).filter((s) => s.data.length);
+    const sections = groups.order
+      .map((key) => {
+        const items = visible.filter((a) => a.kind === key);
+        const collapsed = groups.isCollapsed(key);
+        return {
+          key,
+          title: GROUPS.find((g) => g.key === key)!.title,
+          total: items.filter((a) => a.active).reduce((s, a) => s + a.balance, 0),
+          count: items.length,
+          collapsed,
+          // A collapsed group keeps its header and total but renders no rows.
+          data: collapsed ? [] : items,
+        };
+      })
+      .filter((s) => s.count);
     return {
       sections,
       netWorth: accounts.filter((a) => a.active).reduce((s, a) => s + a.balance, 0),
       hiddenCount: accounts.filter((a) => !a.active).length,
     };
-  }, [data, showHidden]);
+  }, [data, showHidden, groups]);
 
   if (error && !data) return <ErrorBox error={error} onRetry={reload} />;
   if (!data) return <Loading />;
@@ -52,15 +56,29 @@ export default function Accounts() {
             <PendingBanner />
             <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 }}>
               <Text style={{ color: theme.muted, fontSize: 14 }}>{t.netWorth}</Text>
-              <Money cents={netWorth} colored={false} style={{ fontSize: 34, fontWeight: "800", color: theme.text }} />
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between" }}>
+                <Money cents={netWorth} colored={false} style={{ fontSize: 34, fontWeight: "800", color: theme.text }} />
+                <Pressable onPress={() => router.push("/manage/accounts")} hitSlop={10} accessibilityRole="button" style={{ paddingBottom: 8 }}>
+                  <Text style={{ color: theme.brand, fontSize: 15 }}>{t.arrange}</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         }
         renderSectionHeader={({ section }) => (
-          <View style={{ flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 6 }}>
-            <Text style={{ color: theme.muted, fontSize: 13, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 }}>{section.title}</Text>
+          <Pressable
+            onPress={() => groups.toggle(section.key)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: !section.collapsed }}
+            style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 6 }}
+          >
+            <Text style={{ color: theme.muted, fontSize: 12, width: 16 }}>{section.collapsed ? "▶" : "▼"}</Text>
+            <Text style={{ flex: 1, color: theme.muted, fontSize: 13, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 }}>
+              {section.title}
+              {section.collapsed ? ` · ${section.count}` : ""}
+            </Text>
             <Money cents={section.total} colored={false} style={{ color: theme.muted, fontSize: 13, fontWeight: "700" }} />
-          </View>
+          </Pressable>
         )}
         renderItem={({ item, index, section }) => (
           <Pressable
