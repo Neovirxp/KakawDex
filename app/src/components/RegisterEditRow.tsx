@@ -101,17 +101,18 @@ export function RegisterEditRow({
     ];
     return all;
   }, [categories, accounts, accountId]);
-  const catNeedle = catText.trim().toLowerCase().replace(/^\[/, "");
+  const catNeedle = catText.trim().toLowerCase().replace(/^\[|\]$/g, "");
   const catHits = useMemo(() => {
     if (focus !== "category") return [];
     const scored = options
       .map((o) => {
-        const l = o.label.toLowerCase().replace(/^\[/, "");
+        const l = o.label.toLowerCase().replace(/^\[|\]$/g, "");
         const i = catNeedle ? l.indexOf(catNeedle) : 0;
-        return { o, i };
+        // Exact name first ("Nu" before "Nu Cajita"), then names that start with it, then the rest.
+        return { o, i, rank: l === catNeedle ? 0 : i === 0 ? 1 : 2 };
       })
       .filter((x) => x.i >= 0)
-      .sort((a, b) => (a.i === 0 ? 0 : 1) - (b.i === 0 ? 0 : 1) || a.o.label.localeCompare(b.o.label));
+      .sort((a, b) => a.rank - b.rank || a.o.label.localeCompare(b.o.label));
     return scored.slice(0, 10).map((x) => x.o);
   }, [options, catNeedle, focus]);
   const payeeList = payeeQuery ? payeeHits.filter((p) => p.name.toLowerCase() !== payeeQuery.toLowerCase() || payeeHits.length > 1) : [];
@@ -160,7 +161,14 @@ export function RegisterEditRow({
     if (!text) return null;
     if (choice && choice.label === text) return choice;
     const exact = options.find((o) => o.label.toLowerCase() === text.toLowerCase());
-    return exact ?? "invalid";
+    if (exact) return exact;
+    // An account typed without Quicken's brackets is still a transfer, unless a category has that name.
+    const bare = text.replace(/^\[|\]$/g, "").toLowerCase();
+    return (
+      options.find((o) => o.type === "category" && o.label.toLowerCase() === bare) ??
+      options.find((o) => o.type === "transfer" && o.label.toLowerCase() === `[${bare}]`) ??
+      "invalid"
+    );
   }
 
   async function save() {
