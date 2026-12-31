@@ -52,6 +52,8 @@ export interface ParsedStatement {
   lines: StatementLine[];
   /** The statement's own "Total cargos" / "Total abonos", and whether the parsed lines add up to them. */
   totals: { charges: number | null; credits: number | null; matches: boolean | null };
+  /** The card's cashback/rewards box ("Saldo ... generado / vencido / final"), in cents, when the statement has one. */
+  rewards: { earned: number; expired: number; balance: number | null } | null;
 }
 
 /** Text rows of a PDF, top to bottom, each row's pieces left to right joined by a space. */
@@ -83,6 +85,8 @@ export async function pdfRows(data: Uint8Array): Promise<string[]> {
 }
 
 const CASHBACK = /USO DE SALDO .*CASHBACK/i;
+/** A row of the rewards box, e.g. "SALDO HSBC 2NOW GENERADO 824.93". */
+const REWARD_ROW = /^SALDO\b.*\b(GENERADO|VENCIDO|FINAL)\s+\$?\s*([\d,]+(?:\.\d{1,2})?)$/i;
 
 /** Each cashback credit pays for the closest purchase of the same amount made up to a week before it. */
 function pairCashback(lines: StatementLine[]) {
@@ -105,6 +109,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
   let periodStart: string | null = null;
   let owed: number | null = null;
   let charges: number | null = null;
+  const reward: { earned?: number; expired?: number; balance?: number } = {};
   let credits: number | null = null;
   const lines: StatementLine[] = [];
   const hasDateOrMoney = (r: string | undefined) => !r || new RegExp(DATE).test(r) || new RegExp(MONEY).test(r);
@@ -126,6 +131,12 @@ export function parseStatement(rows: string[]): ParsedStatement {
     if (tc) charges = (charges ?? 0) + cents(tc[1]);
     const ta = row.match(new RegExp(String.raw`Total abonos\s*-?\s*${MONEY}`, "i"));
     if (ta) credits = (credits ?? 0) + cents(ta[1]);
+    const rw = row.match(REWARD_ROW);
+    if (rw) {
+      const key = ({ GENERADO: "earned", VENCIDO: "expired", FINAL: "balance" } as const)[rw[1].toUpperCase() as "GENERADO"];
+      if (key && reward[key] == null) reward[key] = cents(rw[2]);
+      continue;
+    }
     const msi = row.match(MSI_ROW);
     if (msi) {
       const date = isoDate(msi[1], msi[2], msi[3]);
@@ -170,6 +181,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
     ending_balance: owed == null ? null : -owed,
     lines,
     totals: { charges, credits, matches },
+    rewards: reward.earned == null ? null : { earned: reward.earned, expired: reward.expired ?? 0, balance: reward.balance ?? null },
   };
 }
 
@@ -195,7 +207,7 @@ export interface MatchedLine extends StatementLine {
   payee: string;
   match: { id: number; date: string; payee: string | null; status: string } | null;
   /** For an unmatched cashback purchase: the same purchase already recorded in another account, if any. */
-  elsewhere: { id: number; account: string; date: string; payee: string | null } | null;
+  elsewhere: { id: number; account_id: number; account: string; date: string; payee: string | null } | null;
 }
 
 /**
@@ -235,7 +247,7 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
     }
   }
   const other = db.prepare(
-    `SELECT t.id, t.date, a.name AS account, p.name AS payee FROM transactions t
+    `SELECT t.id, t.date, a.id AS account_id, a.name AS account, p.name AS payee FROM transactions t
      JOIN accounts a ON a.id = t.account_id LEFT JOIN payees p ON p.id = t.payee_id
      WHERE t.account_id <> ? AND t.amount = ? AND t.date BETWEEN ? AND ? ORDER BY abs(julianday(t.date) - julianday(?)), t.id`,
   );
@@ -243,7 +255,7 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
   for (const line of result) {
     if (line.match || line.kind !== "cashback" || line.amount >= 0) continue;
     const hits = other.all(accountId, line.amount, addDays(line.date, -5), addDays(line.posted, 8), line.date) as {
-      id: number; date: string; account: string; payee: string | null;
+      id: number; date: string; account_id: number; account: string; payee: string | null;
     }[];
     const hit = hits.find((h) => !usedElsewhere.has(h.id));
     if (hit) {
@@ -251,5 +263,44 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
       line.elsewhere = hit;
     }
   }
-  return { ...parsed, lines: result };
+  return { ...parsed, lines: result, rewards: rewardsTarget(db, accountId, parsed, result) };
 }
+
+/**
+ * Where the statement's earned cashback would be booked: the card's rewards account, or else the account its
+ * cashback purchases are already recorded in; with the category last used for a deposit there, and whether this
+ * statement's cashback was already booked.
+ */
+function rewardsTarget(db: DB, accountId: number, parsed: ParsedStatement, lines: MatchedLine[]) {
+  if (!parsed.rewards) return null;
+  const card = db.prepare("SELECT rewards_account_id FROM accounts WHERE id = ?").get(accountId) as { rewards_account_id: number | null };
+  let target = card.rewards_account_id;
+  if (target == null) {
+    const counts = new Map<number, number>();
+    for (const l of lines) if (l.elsewhere) counts.set(l.elsewhere.account_id, (counts.get(l.elsewhere.account_id) ?? 0) + 1);
+    target = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  }
+  const account = target == null ? null : (db.prepare("SELECT id, name FROM accounts WHERE id = ?").get(target) as { id: number; name: string } | undefined);
+  const category = account
+    ? (db
+        .prepare(
+          `SELECT s.category_id FROM transactions t JOIN splits s ON s.transaction_id = t.id
+           WHERE t.account_id = ? AND t.amount > 0 AND s.category_id IS NOT NULL
+             AND (SELECT count(*) FROM splits x WHERE x.transaction_id = t.id) = 1
+           ORDER BY t.date DESC, t.id DESC LIMIT 1`,
+        )
+        .get(account.id) as { category_id: number } | undefined)
+    : undefined;
+  const booked = !!db.prepare("SELECT 1 FROM transactions WHERE client_id = ?").get(rewardsClientId(accountId, parsed.statement_date));
+  return {
+    ...parsed.rewards,
+    account_id: account?.id ?? null,
+    account_name: account?.name ?? null,
+    category_id: category?.category_id ?? null,
+    client_id: rewardsClientId(accountId, parsed.statement_date),
+    booked,
+  };
+}
+
+/** Booking a statement's cashback twice is the same transaction. */
+export const rewardsClientId = (cardId: number, statementDate: string) => `stmtrw:${cardId}:${statementDate}`;

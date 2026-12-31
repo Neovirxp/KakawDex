@@ -15,6 +15,8 @@ export interface Account {
   holdings_value: number;
   balance: number;
   transaction_count: number;
+  /** where this card's cashback/rewards balance is tracked */
+  rewards_account_id: number | null;
 }
 
 export interface Category {

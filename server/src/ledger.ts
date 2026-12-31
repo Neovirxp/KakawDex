@@ -45,6 +45,8 @@ export const accountPatch = z.object({
   active: z.boolean().optional(),
   notes: optText.optional(),
   sort_order: z.number().int().optional(),
+  /** The account a card's cashback/rewards balance is tracked in; null to clear. */
+  rewards_account_id: z.number().int().positive().nullable().optional(),
 });
 
 export const categoryInput = z.object({
@@ -117,7 +119,7 @@ export function resolvePayee(db: DB, name: string | null | undefined): number | 
 export function listAccounts(db: DB, asOf = today()) {
   return db
     .prepare(
-      `SELECT a.id, a.name, a.kind, a.active, a.notes, a.sort_order,
+      `SELECT a.id, a.name, a.kind, a.active, a.notes, a.sort_order, a.rewards_account_id,
               coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date <= @asOf), 0) AS cash_balance,
               coalesce((SELECT sum(amount) FROM transactions t WHERE t.account_id = a.id AND t.date > @asOf), 0) AS future_amount,
               coalesce((SELECT sum(round(units * price * 100)) FROM holdings h WHERE h.account_id = a.id), 0) AS holdings_value,
@@ -161,6 +163,10 @@ export function createAccount(db: DB, input: z.infer<typeof accountInput>) {
 
 export function updateAccount(db: DB, id: number, patch: z.infer<typeof accountPatch>) {
   requireAccount(db, id);
+  if (patch.rewards_account_id != null) {
+    if (patch.rewards_account_id === id) throw new HttpError(400, "an account can't track its own rewards");
+    requireAccount(db, patch.rewards_account_id);
+  }
   const sets: string[] = [];
   const vals: unknown[] = [];
   for (const [k, v] of Object.entries(patch)) {

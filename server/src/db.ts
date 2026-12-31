@@ -72,6 +72,11 @@ function migrate(db: DB) {
   db.exec(SCHEDULES_DDL);
   db.exec(BUDGETS_DDL);
   db.exec(RECONCILIATIONS_DDL);
+  const acctCols = db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[];
+  if (!acctCols.some((c) => c.name === "rewards_account_id")) {
+    // Where a card's cashback/rewards balance is tracked (e.g. a "cash" account), so statement imports can book it.
+    db.exec("ALTER TABLE accounts ADD COLUMN rewards_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL");
+  }
   const cols = db.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
   if (!cols.some((c) => c.name === "client_id")) {
     db.exec("ALTER TABLE transactions ADD COLUMN client_id TEXT");

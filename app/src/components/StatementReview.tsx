@@ -6,6 +6,8 @@ import { notify } from "../lib/confirm";
 import { t } from "../lib/i18n";
 import { formatCents } from "../lib/money";
 import { useTheme } from "../lib/theme";
+import type { Account } from "../lib/types";
+import { AccountPicker } from "./pickers";
 import { Button, Card, Money, SectionTitle } from "./ui";
 
 export interface StatementLine {
@@ -17,7 +19,18 @@ export interface StatementLine {
   kind: "regular" | "installment" | "msi_purchase" | "cashback";
   installment: { n: number; of: number } | null;
   match: { id: number; date: string; payee: string | null; status: string } | null;
-  elsewhere: { id: number; account: string; date: string; payee: string | null } | null;
+  elsewhere: { id: number; account_id: number; account: string; date: string; payee: string | null } | null;
+}
+/** The statement's cashback box, and where KakawDex would book what was earned. */
+export interface StatementRewards {
+  earned: number;
+  expired: number;
+  balance: number | null;
+  account_id: number | null;
+  account_name: string | null;
+  category_id: number | null;
+  client_id: string;
+  booked: boolean;
 }
 export interface ParsedStatement {
   statement_date: string;
@@ -25,6 +38,7 @@ export interface ParsedStatement {
   ending_balance: number | null;
   totals: { charges: number | null; credits: number | null; matches: boolean | null };
   lines: StatementLine[];
+  rewards: StatementRewards | null;
 }
 
 /** Lets the user choose a PDF and returns it ready to upload, or null if they cancelled. */
@@ -72,6 +86,13 @@ export function StatementReview({
       ? before.items.filter((x) => x.date < parsed.period_start! && x.status === "uncleared" && !found.some((l) => l.match!.id === x.id))
       : [];
   const [markOlder, setMarkOlder] = useState(true);
+  const { data: accountsData } = useFetch<{ accounts: Account[] }>("/accounts");
+  const rewards = parsed.rewards && !parsed.rewards.booked && parsed.rewards.earned > 0 ? parsed.rewards : null;
+  const [rewardsTo, setRewardsTo] = useState<{ id: number; name: string } | null>(
+    rewards?.account_id ? { id: rewards.account_id, name: rewards.account_name ?? "" } : null,
+  );
+  const [bookRewards, setBookRewards] = useState(!!rewards?.account_id);
+  const [pickRewards, setPickRewards] = useState(false);
   const toMark = [
     ...found.filter((l) => l.match!.status === "uncleared").map((l) => l.match!.id),
     ...(markOlder ? older.map((x) => x.id) : []),
@@ -107,6 +128,38 @@ export function StatementReview({
             splits: [{ amount: l.amount }],
           },
         });
+      }
+      if (rewards && bookRewards && rewardsTo) {
+        const period = parsed.period_start ? `${parsed.period_start} – ${parsed.statement_date}` : parsed.statement_date;
+        await api("/transactions", {
+          method: "POST",
+          body: {
+            account_id: rewardsTo.id,
+            date: parsed.statement_date,
+            payee: null,
+            memo: t.statementRewardsMemo(period),
+            client_id: rewards.client_id,
+            splits: [{ amount: rewards.earned, category_id: rewardsTo.id === rewards.account_id ? rewards.category_id : null }],
+          },
+        });
+        if (rewards.expired > 0) {
+          await api("/transactions", {
+            method: "POST",
+            body: {
+              account_id: rewardsTo.id,
+              date: parsed.statement_date,
+              payee: null,
+              memo: t.statementRewardsExpiredMemo(period),
+              client_id: `${rewards.client_id}:expired`,
+              splits: [{ amount: -rewards.expired }],
+            },
+          });
+        }
+        // Remember it for next month's statement.
+        const card = accountsData?.accounts.find((a) => a.id === accountId);
+        if (card && card.rewards_account_id !== rewardsTo.id) {
+          await api(`/accounts/${accountId}`, { method: "PATCH", body: { rewards_account_id: rewardsTo.id } });
+        }
       }
       invalidate();
       onApplied();
@@ -214,6 +267,45 @@ export function StatementReview({
             <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 4 }}>{t.statementCashbackHint}</Text>
             {cashback.map((l) => line(l, { checkable: true }))}
           </>
+        ) : null}
+        {rewards ? (
+          <>
+            <SectionTitle>{t.statementRewards}</SectionTitle>
+            <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 8 }}>
+              <Pressable
+                onPress={() => (rewardsTo ? setBookRewards((v) => !v) : setPickRewards(true))}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: bookRewards && !!rewardsTo }}
+                accessibilityLabel={t.statementRewardsBook(formatCents(rewards.earned))}
+              >
+                <Check checked={bookRewards && !!rewardsTo} />
+              </Pressable>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.text, fontSize: 14 }}>
+                  {t.statementRewardsBook(formatCents(rewards.earned))}{" "}
+                  <Text onPress={() => setPickRewards(true)} style={{ color: theme.brand, fontWeight: "700" }} accessibilityRole="button">
+                    {rewardsTo ? rewardsTo.name : t.statementRewardsPick} ▾
+                  </Text>
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 12 }}>
+                  {rewards.expired > 0 ? `${t.statementRewardsExpired(formatCents(rewards.expired))} ` : ""}
+                  {rewards.balance != null ? t.statementRewardsBalance(formatCents(rewards.balance)) : ""}
+                </Text>
+              </View>
+            </View>
+            <AccountPicker
+              visible={pickRewards}
+              onClose={() => setPickRewards(false)}
+              accounts={(accountsData?.accounts ?? []).filter((a) => a.id !== accountId)}
+              onPick={(a) => {
+                setRewardsTo({ id: a.id, name: a.name });
+                setBookRewards(true);
+                setPickRewards(false);
+              }}
+            />
+          </>
+        ) : parsed.rewards?.booked ? (
+          <Text style={{ color: theme.muted, fontSize: 12, marginVertical: 8 }}>✓ {t.statementRewardsBooked(parsed.rewards.account_name ?? "")}</Text>
         ) : null}
         {found.length ? (
           <>

@@ -11,7 +11,8 @@ CREATE TABLE accounts (
     quicken_type TEXT,
     quicken_pk  INTEGER UNIQUE,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    rewards_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL  -- where a card's cashback is tracked
 );
 
 CREATE TABLE categories (

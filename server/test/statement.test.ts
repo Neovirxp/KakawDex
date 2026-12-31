@@ -153,6 +153,41 @@ describe("POST /accounts/:id/statement", () => {
     expect(m.lines[0].elsewhere).toMatchObject({ account: "Card Cash", date: "2026-06-20", payee: "Tacos" });
   });
 
+  it("reads the rewards box and books it to the card's rewards account, or where its cashback purchases are", async () => {
+    const rows = [
+      "Fecha de corte: 10-Dic-2026",
+      "SALDO HSBC 2NOW INICIAL 418.58",
+      "SALDO HSBC 2NOW GENERADO 824.93",
+      "SALDO HSBC 2NOW UTILIZADO - 697.00",
+      "SALDO HSBC 2NOW VENCIDO 1.50",
+      "SALDO HSBC 2NOW FINAL 546.51",
+      "21-Nov-2026 23-Nov-2026 LA ZARZA + $432.00",
+      "23-Nov-2026 23-Nov-2026 USO DE SALDO HSBC CASHBACK + $432.00",
+    ];
+    const p = parseStatement(rows);
+    expect(p.rewards).toEqual({ earned: 82493, expired: 150, balance: 54651 });
+    expect(p.lines).toHaveLength(2); // the box isn't read as movements
+    expect(parseStatement(rows.filter((r) => !r.includes("GENERADO"))).rewards).toBeNull();
+
+    // No rewards account yet: nothing to suggest until a cashback purchase is found elsewhere.
+    expect(matchStatement(db, card, p).rewards).toMatchObject({ earned: 82493, account_id: null, booked: false });
+    const wallet = (await call("POST", "/accounts", { name: "Card Cash", kind: "bank" })).body.id;
+    const earned = (await call("GET", "/categories")).body.categories.find((c: any) => c.type === "income").id;
+    await call("POST", "/transactions", { account_id: wallet, date: "2026-10-07", payee: "HSBC", splits: [{ amount: 289704, category_id: earned }] });
+    await call("POST", "/transactions", { account_id: wallet, date: "2026-11-21", payee: "Zarza", splits: [{ amount: -43200 }] });
+    expect(matchStatement(db, card, p).rewards).toMatchObject({ account_id: wallet, account_name: "Card Cash", category_id: earned, booked: false });
+
+    // The card's own setting wins, and a booked statement says so.
+    const other = (await call("POST", "/accounts", { name: "Points", kind: "asset" })).body.id;
+    expect((await call("PATCH", `/accounts/${card}`, { rewards_account_id: other })).body.rewards_account_id).toBe(other);
+    const r = matchStatement(db, card, p).rewards!;
+    expect(r).toMatchObject({ account_id: other, category_id: null });
+    await call("POST", "/transactions", { account_id: other, date: "2026-12-10", client_id: r.client_id, splits: [{ amount: 82493 }] });
+    expect(matchStatement(db, card, p).rewards!.booked).toBe(true);
+    expect((await call("PATCH", `/accounts/${card}`, { rewards_account_id: card })).status).toBe(400);
+    expect((await call("PATCH", `/accounts/${card}`, { rewards_account_id: null })).body.rewards_account_id).toBeNull();
+  });
+
   it("gives an exact-date pair priority over an earlier line that is merely close", async () => {
     const tx = async (date: string) =>
       (await call("POST", "/transactions", { account_id: card, date, payee: "X", splits: [{ amount: -500 }] })).body.id as number;
