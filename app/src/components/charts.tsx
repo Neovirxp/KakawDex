@@ -11,10 +11,37 @@ export function useSeries() {
 }
 
 /** Horizontal bars, one series: label, bar, value. Values are always printed (no color-only reading). */
-export function HBarList({ items, onPress }: { items: { key: string; label: string; value: number }[]; onPress?: (key: string) => void }) {
+export function HBarList({ items, onPress, wide }: { items: { key: string; label: string; value: number }[]; onPress?: (key: string) => void; wide?: boolean }) {
   const theme = useTheme();
   const { s1 } = useSeries();
   const max = Math.max(1, ...items.map((i) => i.value));
+  const total = items.reduce((s, i) => s + Math.max(0, i.value), 0);
+  if (wide) {
+    // Desktop: one line per item, label | bar | amount | share.
+    return (
+      <View>
+        {items.map((i) => (
+          <Pressable
+            key={i.key}
+            onPress={() => onPress?.(i.key)}
+            disabled={!onPress}
+            style={({ hovered }: { hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 7, paddingHorizontal: 6, borderRadius: 6, backgroundColor: hovered ? theme.chip : "transparent" })}
+          >
+            <Text style={{ color: theme.text, fontSize: 14, width: 280 }} numberOfLines={1}>
+              {i.label}
+            </Text>
+            <View style={{ flex: 1, height: 10, borderRadius: 5, backgroundColor: theme.chip }}>
+              <View style={{ width: `${Math.max(0.5, (Math.max(0, i.value) / max) * 100)}%`, height: 10, borderRadius: 5, backgroundColor: s1 }} />
+            </View>
+            <Text style={{ color: theme.text, fontSize: 14, width: 120, textAlign: "right", fontVariant: ["tabular-nums"] }}>{formatCents(i.value)}</Text>
+            <Text style={{ color: theme.muted, fontSize: 13, width: 52, textAlign: "right", fontVariant: ["tabular-nums"] }}>
+              {total > 0 && i.value > 0 ? `${Math.round((i.value / total) * 100)}%` : ""}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
   return (
     <View>
       {items.map((i) => (

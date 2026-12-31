@@ -1,9 +1,10 @@
 import { router, Stack } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, SectionList, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, SectionList, Text, View } from "react-native";
 import { FabButton } from "../../components/shared";
 import { ErrorBox, Loading, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
+import { useDesktop } from "../../lib/desktop";
 import { confirm, notify } from "../../lib/confirm";
 import { frequencyLabel, whenLabel } from "../../lib/frequency";
 import { t } from "../../lib/i18n";
@@ -16,6 +17,7 @@ export default function Schedules() {
   const { api, invalidate } = useApp();
   const r = useFetch<{ schedules: Schedule[] }>("/schedules");
   const [busy, setBusy] = useState<number | null>(null);
+  const desktop = useDesktop();
 
   const sections = useMemo(() => {
     const all = r.data?.schedules ?? [];
@@ -42,6 +44,88 @@ export default function Schedules() {
 
   if (r.error && !r.data) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
+  const edit = (s: Schedule) => router.push({ pathname: "/transaction/edit", params: { schedule_id: String(s.id), schedule_action: "edit" } });
+  const enter = (s: Schedule) => router.push({ pathname: "/transaction/edit", params: { schedule_id: String(s.id), schedule_action: "enter" } });
+  const fab = <FabButton label={t.newSchedule} onPress={() => router.push({ pathname: "/transaction/edit", params: { new_schedule: "1" } })} />;
+
+  if (desktop) {
+    const h = { color: theme.muted, fontSize: 12, fontWeight: "700" as const };
+    return (
+      <View style={{ flex: 1 }}>
+        <Stack.Screen options={{ title: t.schedules }} />
+        {fab}
+        <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 60, width: "100%", maxWidth: 1280, alignSelf: "center" }}>
+          {sections.length === 0 ? (
+            <Text style={{ color: theme.muted, textAlign: "center", margin: 32, lineHeight: 20 }}>{t.noSchedules}</Text>
+          ) : (
+            <View style={{ borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, overflow: "hidden" }}>
+              <View style={{ flexDirection: "row", gap: 14, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: theme.border }}>
+                <Text style={[h, { width: 170 }]}>{t.tableNext}</Text>
+                <Text style={[h, { flex: 1.4 }]}>{t.tablePayee}</Text>
+                <Text style={[h, { flex: 1 }]}>{t.tableAccount}</Text>
+                <Text style={[h, { flex: 1.2 }]}>{t.tableCategory}</Text>
+                <Text style={[h, { width: 150 }]}>{t.tableFrequency}</Text>
+                <Text style={[h, { width: 120, textAlign: "right" }]}>{t.tableAmount}</Text>
+                <View style={{ width: 170 }} />
+              </View>
+              {sections.map((sec) => (
+                <View key={sec.key}>
+                  <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.5, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: theme.chip }}>
+                    {sec.title.toUpperCase()}
+                  </Text>
+                  {sec.data.map((item) => {
+                    const late = item.status === "overdue";
+                    const actionable = sec.key === "pending" || sec.key === "soon";
+                    return (
+                      <Pressable
+                        key={item.id}
+                        onPress={() => edit(item)}
+                        style={({ hovered }: { hovered?: boolean }) => ({
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 14,
+                          paddingHorizontal: 16,
+                          paddingVertical: 9,
+                          borderTopWidth: 0.5,
+                          borderTopColor: theme.border,
+                          backgroundColor: hovered ? theme.bg : "transparent",
+                        })}
+                      >
+                        <View style={{ width: 170 }}>
+                          <Text style={{ color: late ? theme.negative : theme.text, fontSize: 13, fontVariant: ["tabular-nums"] }}>{item.status === "finished" ? "—" : item.next_date}</Text>
+                          {item.status !== "finished" ? <Text style={{ color: late ? theme.negative : theme.muted, fontSize: 11 }}>{whenLabel(item.days_until)}</Text> : null}
+                        </View>
+                        <Text style={{ color: item.status === "finished" ? theme.muted : theme.text, fontSize: 14, flex: 1.4 }} numberOfLines={1}>
+                          {item.payee || item.memo || "—"}
+                        </Text>
+                        <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }} numberOfLines={1}>{item.account_name}</Text>
+                        <Text style={{ color: theme.muted, fontSize: 13, flex: 1.2 }} numberOfLines={1}>{item.category_label ?? t.uncategorized}</Text>
+                        <Text style={{ color: theme.muted, fontSize: 13, width: 150 }} numberOfLines={1}>{frequencyLabel(item.frequency)}</Text>
+                        <Money cents={item.amount} style={{ fontSize: 14, fontWeight: "600", width: 120, textAlign: "right" }} />
+                        <View style={{ width: 170, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                          {actionable ? (
+                            <>
+                              <Pressable accessibilityRole="button" onPress={() => enter(item)} style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 7, backgroundColor: theme.brand }}>
+                                <Text style={{ color: theme.brandText, fontSize: 13, fontWeight: "600" }}>{t.enter}</Text>
+                              </Pressable>
+                              <Pressable accessibilityRole="button" disabled={busy === item.id} onPress={() => skip(item)} style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 7, backgroundColor: theme.chip, opacity: busy === item.id ? 0.5 : 1 }}>
+                                <Text style={{ color: theme.text, fontSize: 13 }}>{t.skip}</Text>
+                              </Pressable>
+                            </>
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    );
+  }
+
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: t.schedules }} />
@@ -63,7 +147,7 @@ export default function Schedules() {
           return (
             <View style={{ marginHorizontal: 12, marginBottom: 8, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: late ? theme.negative : theme.border }}>
               <Pressable
-                onPress={() => router.push({ pathname: "/transaction/edit", params: { schedule_id: String(item.id), schedule_action: "edit" } })}
+                onPress={() => edit(item)}
                 style={({ pressed }) => ({ flexDirection: "row", padding: 14, opacity: pressed ? 0.6 : 1 })}
               >
                 <View style={{ flex: 1, paddingRight: 10 }}>
@@ -84,7 +168,7 @@ export default function Schedules() {
                 <View style={{ flexDirection: "row", borderTopWidth: 0.5, borderTopColor: theme.border }}>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => router.push({ pathname: "/transaction/edit", params: { schedule_id: String(item.id), schedule_action: "enter" } })}
+                    onPress={() => enter(item)}
                     style={({ pressed }) => ({ flex: 1, padding: 11, alignItems: "center", opacity: pressed ? 0.6 : 1 })}
                   >
                     <Text style={{ color: theme.brand, fontWeight: "600" }}>{t.enter}</Text>
@@ -104,7 +188,7 @@ export default function Schedules() {
           );
         }}
       />
-      <FabButton label={t.newSchedule} onPress={() => router.push({ pathname: "/transaction/edit", params: { new_schedule: "1" } })} />
+      {fab}
     </View>
   );
 }

@@ -1,25 +1,36 @@
 import { router } from "expo-router";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { useDesktop } from "../../lib/desktop";
 import { REPORTS } from "../../lib/reports";
 import { useTheme } from "../../lib/theme";
 
 /** List of reports, like Quicken's Reports menu. Each opens its own screen. */
 export default function Reports() {
   const theme = useTheme();
+  const desktop = useDesktop();
   return (
-    <ScrollView contentContainerStyle={{ padding: 12, gap: 10 }}>
+    <ScrollView
+      contentContainerStyle={
+        desktop
+          ? { padding: 20, gap: 16, flexDirection: "row", flexWrap: "wrap", width: "100%", maxWidth: 1280, alignSelf: "center" }
+          : { padding: 12, gap: 10 }
+      }
+    >
       {REPORTS.map((r) => (
         <Pressable
           key={r.kind}
           accessibilityRole="button"
           onPress={() => router.push({ pathname: "/report/[kind]", params: { kind: r.kind } })}
-          style={({ pressed }) => ({
+          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+            // Desktop: a grid of tiles, three across.
+            width: desktop ? "31.9%" : undefined,
+            minHeight: desktop ? 96 : undefined,
             flexDirection: "row",
             alignItems: "center",
             gap: 14,
             padding: 16,
             borderRadius: 14,
-            backgroundColor: pressed ? theme.chip : theme.card,
+            backgroundColor: pressed || hovered ? theme.chip : theme.card,
             borderWidth: 0.5,
             borderColor: theme.border,
           })}

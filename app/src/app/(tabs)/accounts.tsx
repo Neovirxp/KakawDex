@@ -1,9 +1,10 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, SectionList, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, SectionList, Text, View } from "react-native";
 import { FabButton, PendingBanner } from "../../components/shared";
 import { ErrorBox, Loading, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
+import { useDesktop } from "../../lib/desktop";
 import { t } from "../../lib/i18n";
 import { GROUPS, useAccountGroups } from "../../lib/account-groups";
 import type { Account } from "../../lib/types";
@@ -15,6 +16,7 @@ export default function Accounts() {
   const { data, error, loading, reload } = useFetch<{ as_of: string; accounts: Account[] }>("/accounts");
   const [showHidden, setShowHidden] = useState(false);
   const groups = useAccountGroups();
+  const desktop = useDesktop();
 
   const { sections, netWorth, hiddenCount } = useMemo(() => {
     const accounts = data?.accounts ?? [];
@@ -43,6 +45,94 @@ export default function Accounts() {
 
   if (error && !data) return <ErrorBox error={error} onRetry={reload} />;
   if (!data) return <Loading />;
+
+  const open = (a: Account) => router.push({ pathname: "/account/[id]", params: { id: String(a.id), name: a.name } });
+
+  if (desktop) {
+    const num = { fontSize: 13, fontVariant: ["tabular-nums" as const], textAlign: "right" as const };
+    const hcell = { color: theme.muted, fontSize: 12, fontWeight: "700" as const, textAlign: "right" as const };
+    return (
+      <View style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 60, width: "100%", maxWidth: 1280, alignSelf: "center", gap: 16 }}>
+          <PendingBanner />
+          <View style={{ flexDirection: "row", alignItems: "flex-end" }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.muted, fontSize: 14 }}>{t.netWorth}</Text>
+              <Money cents={netWorth} colored={false} style={{ fontSize: 34, fontWeight: "800", color: theme.text }} />
+            </View>
+            <Pressable onPress={() => router.push("/manage/accounts")} hitSlop={10} accessibilityRole="button" style={{ paddingBottom: 8 }}>
+              <Text style={{ color: theme.brand, fontSize: 15 }}>{t.arrange}</Text>
+            </Pressable>
+          </View>
+          <View style={{ borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, overflow: "hidden" }}>
+            <View style={{ flexDirection: "row", gap: 16, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: theme.border }}>
+              <Text style={[hcell, { flex: 1, textAlign: "left" }]}>{t.tableAccount}</Text>
+              <Text style={[hcell, { width: 110 }]}>{t.tableTransactions}</Text>
+              <Text style={[hcell, { width: 150 }]}>{t.tableScheduled}</Text>
+              <Text style={[hcell, { width: 160 }]}>{t.tableBalance}</Text>
+            </View>
+            {sections.map((sec) => (
+              <View key={sec.key}>
+                <Pressable
+                  onPress={() => groups.toggle(sec.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: !sec.collapsed }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: theme.chip }}
+                >
+                  <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.5, flex: 1 }}>
+                    {sec.collapsed ? "▶" : "▼"} {sec.title.toUpperCase()}
+                    {sec.collapsed ? ` · ${sec.count}` : ""}
+                  </Text>
+                  <Money cents={sec.total} colored={false} style={{ ...num, width: 160, color: theme.text, fontWeight: "700" }} />
+                </Pressable>
+                {sec.data.map((a) => (
+                  <Pressable
+                    key={a.id}
+                    accessibilityRole="link"
+                    onPress={() => open(a)}
+                    style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 16,
+                      paddingHorizontal: 16,
+                      paddingLeft: 34,
+                      paddingVertical: 9,
+                      borderTopWidth: 0.5,
+                      borderTopColor: theme.border,
+                      backgroundColor: hovered ? theme.bg : "transparent",
+                      opacity: pressed ? 0.7 : a.active ? 1 : 0.55,
+                    })}
+                  >
+                    <Text style={{ color: theme.text, fontSize: 14, flex: 1 }} numberOfLines={1}>
+                      {a.name}
+                      {a.active ? "" : ` · ${t.tableHiddenOne}`}
+                    </Text>
+                    <Text style={[num, { width: 110, color: theme.muted }]}>{a.transaction_count.toLocaleString()}</Text>
+                    <View style={{ width: 150, alignItems: "flex-end" }}>
+                      {a.future_amount ? <Money cents={a.future_amount} sign style={num} /> : <Text style={[num, { color: theme.muted }]}>—</Text>}
+                    </View>
+                    <Money cents={a.balance} style={{ ...num, width: 160, fontWeight: "600", fontSize: 14 }} />
+                  </Pressable>
+                ))}
+              </View>
+            ))}
+            <View style={{ flexDirection: "row", gap: 16, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.border }}>
+              <Text style={{ color: theme.text, fontWeight: "700", flex: 1 }}>{t.netWorth}</Text>
+              <Money cents={netWorth} colored={false} style={{ ...num, width: 160, color: theme.text, fontWeight: "800", fontSize: 14 }} />
+            </View>
+          </View>
+          {hiddenCount ? (
+            <Pressable onPress={() => setShowHidden((v) => !v)} style={{ alignItems: "center" }}>
+              <Text style={{ color: theme.brand }}>
+                {showHidden ? t.hideHidden : t.showHidden} ({hiddenCount})
+              </Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+        <FabButton onPress={() => router.push("/transaction/edit")} />
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1 }}>
@@ -82,7 +172,7 @@ export default function Accounts() {
         )}
         renderItem={({ item, index, section }) => (
           <Pressable
-            onPress={() => router.push({ pathname: "/account/[id]", params: { id: String(item.id), name: item.name } })}
+            onPress={() => open(item)}
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",

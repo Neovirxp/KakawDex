@@ -14,6 +14,7 @@ import { t } from "../../lib/i18n";
 import { centsToInput, formatCents, parseAmount, tidyAmountText } from "../../lib/money";
 import { enqueue } from "../../lib/queue";
 import type { Account, Category, Frequency, Payee, Schedule, Status, Transaction, TransactionInput } from "../../lib/types";
+import { useDesktop } from "../../lib/desktop";
 import { useTheme } from "../../lib/theme";
 
 type Mode = "expense" | "income" | "transfer";
@@ -137,6 +138,7 @@ function TransactionForm({
   const editingSchedule = purpose.kind === "schedule" ? purpose.schedule : undefined;
   const isNew = purpose.kind === "transaction" ? !editingId : purpose.kind === "schedule" && !editingSchedule;
   const theme = useTheme();
+  const desktop = useDesktop();
   const { api, invalidate, refreshQueue } = useApp();
   const [init] = useState(() => initialState(tx, defaultAccountId));
 
@@ -310,7 +312,14 @@ function TransactionForm({
           ),
         }}
       />
-      <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={
+          desktop
+            ? { padding: 24, margin: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border }
+            : { padding: 16 }
+        }
+        keyboardShouldPersistTaps="handled"
+      >
         {purpose.kind === "enter" ? <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 12 }}>{t.oneTimeHint}</Text> : null}
         {editingSchedule && !editingSchedule.active ? <Text style={{ color: theme.warning, fontSize: 13, marginBottom: 12 }}>{t.finishedHint}</Text> : null}
         {lockedSplits ? (

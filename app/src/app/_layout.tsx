@@ -14,6 +14,8 @@ function RootStack() {
   const { config } = useApp();
   // Desktop forms and lists read better at a comfortable width; the register uses the whole window.
   const narrow = desktop ? { contentStyle: { backgroundColor: theme.bg, width: "100%" as const, maxWidth: 900, alignSelf: "center" as const } } : {};
+  // Single forms read best at about a sheet of paper's width.
+  const form = desktop ? { contentStyle: { backgroundColor: theme.bg, width: "100%" as const, maxWidth: 680, alignSelf: "center" as const } } : {};
   const scheme = useColorScheme();
   // The navigation library has its own theme (headers, back button, modals); keep it in step with ours.
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
@@ -39,15 +41,15 @@ function RootStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t.accounts }} />
         <Stack.Screen name="setup" options={{ title: "KakawDex", headerBackVisible: false, gestureEnabled: false }} />
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
-        <Stack.Screen name="report/[kind]" options={{ ...narrow, title: t.reports }} />
-        <Stack.Screen name="report/transactions" options={{ ...narrow, title: t.transactions }} />
+        <Stack.Screen name="report/[kind]" options={{ title: t.reports }} />
+        <Stack.Screen name="report/transactions" options={{ title: t.transactions }} />
         <Stack.Screen name="manage/accounts" options={{ ...narrow, title: t.manageAccounts }} />
-        <Stack.Screen name="manage/account" options={{ ...narrow, title: t.editAccount }} />
+        <Stack.Screen name="manage/account" options={{ ...form, title: t.editAccount }} />
         <Stack.Screen name="manage/categories" options={{ ...narrow, title: t.manageCategories }} />
-        <Stack.Screen name="manage/category" options={{ ...narrow, title: t.editCategory }} />
+        <Stack.Screen name="manage/category" options={{ ...form, title: t.editCategory }} />
         <Stack.Screen name="budget/[id]" options={{ title: "" }} />
         <Stack.Screen name="uncategorized" options={{ title: t.uncatTitle }} />
-        <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction, ...narrow }} />
+        <Stack.Screen name="transaction/edit" options={{ presentation: desktop ? "card" : "modal", title: t.newTransaction, ...form }} />
       </Stack>
       </View>
       </View>

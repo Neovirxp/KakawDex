@@ -11,6 +11,7 @@ import { useFetch } from "../../lib/app-context";
 import { qs } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import type { RegisterRow } from "../../lib/types";
+import { useDesktop } from "../../lib/desktop";
 import { useTheme } from "../../lib/theme";
 
 /** The transactions behind a report row (a category or payee over a date range). */
@@ -23,6 +24,7 @@ export default function ReportTransactions() {
     to?: string;
   }>();
   const theme = useTheme();
+  const desktop = useDesktop();
   const r = useFetch<{ items: RegisterRow[] }>(
     `/transactions${qs({ category_id: p.category_id, payee_id: p.payee_id, from: p.from, to: p.to, limit: 500 })}`,
   );
@@ -48,7 +50,7 @@ export default function ReportTransactions() {
           data={items}
           keyExtractor={(x) => String(x.id)}
           ListHeaderComponent={
-            <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
+            <View style={{ paddingHorizontal: desktop ? 0 : 16, paddingTop: 12 }}>
               <SortBar value={sort} onChange={setSort} />
               <View
                 style={{
@@ -62,6 +64,22 @@ export default function ReportTransactions() {
                 </Text>
                 <Money cents={total} style={{ fontWeight: "700" }} />
               </View>
+              {desktop ? (
+                <View style={{ flexDirection: "row", gap: 14, paddingHorizontal: 14, paddingVertical: 7, backgroundColor: theme.chip, borderTopLeftRadius: 10, borderTopRightRadius: 10 }}>
+                  {[
+                    [t.date, { width: 90 }],
+                    [t.tablePayee, { flex: 1.2 }],
+                    [t.memo, { flex: 1.4 }],
+                    [t.tableAccount, { flex: 0.9 }],
+                    [t.tableCategory, { flex: 1.2 }],
+                    [t.tableAmount, { width: 130, textAlign: "right" as const }],
+                  ].map(([label, style]) => (
+                    <Text key={label as string} style={[{ color: theme.muted, fontSize: 12, fontWeight: "700" }, style as object]}>
+                      {label as string}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
             </View>
           }
           ListEmptyComponent={
@@ -71,7 +89,33 @@ export default function ReportTransactions() {
               {t.noTransactions}
             </Text>
           }
-          renderItem={({ item }) => (
+          contentContainerStyle={desktop ? { padding: 20, width: "100%", maxWidth: 1280, alignSelf: "center" } : undefined}
+          renderItem={({ item }) =>
+            desktop ? (
+              <Pressable
+                onPress={() => router.push({ pathname: "/transaction/edit", params: { id: String(item.id) } })}
+                style={({ hovered }: { hovered?: boolean }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 14,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  backgroundColor: hovered ? theme.chip : theme.card,
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: theme.border,
+                })}
+              >
+                <Text style={{ color: theme.muted, fontSize: 13, width: 90, fontVariant: ["tabular-nums"] }}>{item.date}</Text>
+                <Text style={{ color: theme.text, fontSize: 13, flex: 1.2 }} numberOfLines={1}>{item.payee || "—"}</Text>
+                <Text style={{ color: theme.muted, fontSize: 13, flex: 1.4 }} numberOfLines={1}>{item.memo ?? ""}</Text>
+                <Text style={{ color: theme.muted, fontSize: 13, flex: 0.9 }} numberOfLines={1}>{item.account_name}</Text>
+                <Text style={{ color: theme.muted, fontSize: 13, flex: 1.2 }} numberOfLines={1}>{item.category_label ?? t.uncategorized}</Text>
+                <View style={{ width: 130, alignItems: "flex-end" }}>
+                  <Money cents={shown(item)} style={{ fontSize: 13, fontWeight: "600" }} />
+                  {shown(item) !== item.amount ? <Money cents={item.amount} colored={false} style={{ fontSize: 11, color: theme.muted }} /> : null}
+                </View>
+              </Pressable>
+            ) : (
             <Pressable
               onPress={() =>
                 router.push({
@@ -117,7 +161,8 @@ export default function ReportTransactions() {
                 ) : null}
               </View>
             </Pressable>
-          )}
+          )
+          }
         />
       )}
     </View>

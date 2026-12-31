@@ -7,11 +7,14 @@ import { PendingBanner, RemindersBanner, UncategorizedBanner } from "../../compo
 import { Button, ErrorBox, Loading } from "../../components/ui";
 import { qs } from "../../lib/api";
 import { useApp, useFetch } from "../../lib/app-context";
+import { useDesktop } from "../../lib/desktop";
 import { confirm, notify } from "../../lib/confirm";
 import { t } from "../../lib/i18n";
 import { formatCents } from "../../lib/money";
 import { useTheme, type Theme } from "../../lib/theme";
 import type { BudgetItem, BudgetMonth, Category } from "../../lib/types";
+
+type Loose = BudgetMonth["unbudgeted"][number];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const thisMonth = () => {
@@ -36,6 +39,7 @@ const roundUp = (cents: number) => Math.ceil(cents / 10000) * 10000;
 export default function Budget() {
   const theme = useTheme();
   const { api, invalidate } = useApp();
+  const desktop = useDesktop();
   const [month, setMonth] = useState(thisMonth);
   const r = useFetch<BudgetMonth>(`/budget${qs({ month })}`);
   const cats = useFetch<{ categories: Category[] }>("/categories");
@@ -78,7 +82,7 @@ export default function Budget() {
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: t.budget }} />
-      <ScrollView refreshControl={<RefreshControl refreshing={r.loading} onRefresh={invalidate} tintColor={theme.brand} />} contentContainerStyle={{ paddingBottom: 60 }}>
+      <ScrollView refreshControl={<RefreshControl refreshing={r.loading} onRefresh={invalidate} tintColor={theme.brand} />} contentContainerStyle={desktop ? { padding: 8, paddingBottom: 60, width: "100%", maxWidth: 1280, alignSelf: "center" } : { paddingBottom: 60 }}>
         <PendingBanner />
         <RemindersBanner />
         <UncategorizedBanner />
@@ -114,35 +118,41 @@ export default function Budget() {
           </View>
         )}
 
-        {expenses.map((i) => (
-          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
-        ))}
+        {desktop ? (
+          <BudgetTable expenses={expenses} income={income} loose={loose} pace={pace} onOpen={openLine} onAdd={empty ? undefined : () => setAdding(true)} />
+        ) : (
+          <>
+          {expenses.map((i) => (
+            <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
+          ))}
 
-        {income.length ? <Header theme={theme} title={t.budgetIncome} /> : null}
-        {income.map((i) => (
-          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
-        ))}
+          {income.length ? <Header theme={theme} title={t.budgetIncome} /> : null}
+          {income.map((i) => (
+            <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
+          ))}
 
-        {!empty ? (
-          <Pressable accessibilityRole="button" onPress={() => setAdding(true)} style={{ padding: 16, alignItems: "center" }}>
-            <Text style={{ color: theme.brand, fontSize: 15 }}>+ {t.budgetAdd}</Text>
-          </Pressable>
-        ) : null}
+          {!empty ? (
+            <Pressable accessibilityRole="button" onPress={() => setAdding(true)} style={{ padding: 16, alignItems: "center" }}>
+              <Text style={{ color: theme.brand, fontSize: 15 }}>+ {t.budgetAdd}</Text>
+            </Pressable>
+          ) : null}
 
-        {loose.length ? <Header theme={theme} title={t.budgetUnbudgeted} /> : null}
-        {loose.map((u) => (
-          <Pressable
-            key={u.category_id}
-            onPress={() => openLine(u.category_id)}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 11, opacity: pressed ? 0.6 : 1 })}
-          >
-            <Text style={{ color: theme.text, flex: 1, fontSize: 15 }} numberOfLines={1}>
-              {u.category}
-            </Text>
-            <Text style={{ color: theme.muted, fontSize: 15, marginRight: 10 }}>{formatCents(u.actual)}</Text>
-            <Text style={{ color: theme.brand, fontSize: 20 }}>›</Text>
-          </Pressable>
-        ))}
+          {loose.length ? <Header theme={theme} title={t.budgetUnbudgeted} /> : null}
+          {loose.map((u) => (
+            <Pressable
+              key={u.category_id}
+              onPress={() => openLine(u.category_id)}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 11, opacity: pressed ? 0.6 : 1 })}
+            >
+              <Text style={{ color: theme.text, flex: 1, fontSize: 15 }} numberOfLines={1}>
+                {u.category}
+              </Text>
+              <Text style={{ color: theme.muted, fontSize: 15, marginRight: 10 }}>{formatCents(u.actual)}</Text>
+              <Text style={{ color: theme.brand, fontSize: 20 }}>›</Text>
+            </Pressable>
+          ))}
+          </>
+        )}
       </ScrollView>
 
       <OptionPicker
@@ -194,3 +204,137 @@ function BudgetRow({ item, pace, theme, onPress }: { item: BudgetItem; pace: num
   );
 }
 
+
+const COL = { budget: 120, actual: 120, left: 140 };
+
+/** Desktop: the budget as a table, Quicken style (category, progress, budget, actual, left), one click to the detail. */
+function BudgetTable({
+  expenses,
+  income,
+  loose,
+  pace,
+  onOpen,
+  onAdd,
+}: {
+  expenses: BudgetItem[];
+  income: BudgetItem[];
+  loose: Loose[];
+  pace: number | null;
+  onOpen: (id: number) => void;
+  onAdd?: () => void;
+}) {
+  const theme = useTheme();
+  const cell = { fontSize: 13, fontVariant: ["tabular-nums" as const], textAlign: "right" as const };
+  const head = (title: string, last: string) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: theme.chip }}>
+      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.5, flex: 1 }}>{title.toUpperCase()}</Text>
+      <View style={{ flex: 1.3 }} />
+      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", width: COL.budget, textAlign: "right" }}>{t.tableBudget}</Text>
+      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", width: COL.actual, textAlign: "right" }}>{t.tableActual}</Text>
+      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", width: COL.left, textAlign: "right" }}>{last}</Text>
+    </View>
+  );
+  const row = (i: BudgetItem) => {
+    const isIncome = i.type === "income";
+    const over = !isIncome && i.remaining < 0;
+    return (
+      <Pressable
+        key={i.category_id}
+        accessibilityRole="link"
+        onPress={() => onOpen(i.category_id)}
+        style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 16,
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          borderTopWidth: 0.5,
+          borderTopColor: theme.border,
+          backgroundColor: hovered ? theme.bg : "transparent",
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <Text style={{ color: theme.text, fontSize: 14, flex: 1 }} numberOfLines={1}>
+          {i.category}
+        </Text>
+        <View style={{ flex: 1.3 }}>
+          <Bar theme={theme} actual={i.actual} budget={i.budget} pace={pace} income={isIncome} />
+        </View>
+        <Text style={[cell, { color: theme.muted, width: COL.budget }]}>{formatCents(i.budget)}</Text>
+        <Text style={[cell, { color: theme.text, width: COL.actual }]}>{formatCents(i.actual)}</Text>
+        <Text style={[cell, { color: over ? theme.negative : theme.text, width: COL.left, fontWeight: "600" }]}>
+          {isIncome ? formatCents(Math.max(0, i.remaining)) : over ? `−${formatCents(-i.remaining)}` : formatCents(i.remaining)}
+        </Text>
+      </Pressable>
+    );
+  };
+  const total = (items: BudgetItem[]) => {
+    const budget = items.reduce((s, i) => s + i.budget, 0);
+    const actual = items.reduce((s, i) => s + i.actual, 0);
+    return (
+      <View style={{ flexDirection: "row", gap: 16, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.border }}>
+        <Text style={{ color: theme.text, fontSize: 14, fontWeight: "700", flex: 1 }}>{t.tableTotal}</Text>
+        <View style={{ flex: 1.3 }} />
+        <Text style={[cell, { color: theme.text, width: COL.budget, fontWeight: "700" }]}>{formatCents(budget)}</Text>
+        <Text style={[cell, { color: theme.text, width: COL.actual, fontWeight: "700" }]}>{formatCents(actual)}</Text>
+        <Text style={[cell, { color: budget - actual < 0 && items[0]?.type === "expense" ? theme.negative : theme.text, width: COL.left, fontWeight: "700" }]}>
+          {formatCents(budget - actual)}
+        </Text>
+      </View>
+    );
+  };
+  return (
+    <View style={{ marginHorizontal: 12, marginTop: 4, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, overflow: "hidden" }}>
+      {expenses.length ? (
+        <>
+          {head(t.budgetExpenses, t.tableLeft)}
+          {expenses.map(row)}
+          {total(expenses)}
+        </>
+      ) : null}
+      {income.length ? (
+        <>
+          {head(t.budgetIncome, t.tableToGo)}
+          {income.map(row)}
+          {total(income)}
+        </>
+      ) : null}
+      {onAdd ? (
+        <Pressable accessibilityRole="button" onPress={onAdd} style={{ paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 0.5, borderTopColor: theme.border }}>
+          <Text style={{ color: theme.brand, fontSize: 14 }}>+ {t.budgetAdd}</Text>
+        </Pressable>
+      ) : null}
+      {loose.length ? (
+        <>
+          <View style={{ flexDirection: "row", gap: 16, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: theme.chip }}>
+            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.5, flex: 1 }}>{t.budgetUnbudgeted.toUpperCase()}</Text>
+            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", width: COL.actual, textAlign: "right" }}>{t.tableAvg3}</Text>
+            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "700", width: COL.left, textAlign: "right" }}>{t.tableActual}</Text>
+          </View>
+          {loose.map((u) => (
+            <Pressable
+              key={u.category_id}
+              accessibilityRole="link"
+              onPress={() => onOpen(u.category_id)}
+              style={({ hovered }: { hovered?: boolean }) => ({
+                flexDirection: "row",
+                gap: 16,
+                paddingHorizontal: 16,
+                paddingVertical: 9,
+                borderTopWidth: 0.5,
+                borderTopColor: theme.border,
+                backgroundColor: hovered ? theme.bg : "transparent",
+              })}
+            >
+              <Text style={{ color: theme.text, fontSize: 14, flex: 1 }} numberOfLines={1}>
+                {u.category}
+              </Text>
+              <Text style={[cell, { color: theme.muted, width: COL.actual }]}>{formatCents(u.avg_3m)}</Text>
+              <Text style={[cell, { color: theme.text, width: COL.left }]}>{formatCents(u.actual)}</Text>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
+    </View>
+  );
+}

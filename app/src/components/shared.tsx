@@ -1,5 +1,6 @@
 import { Alert, Pressable, Text, View } from "react-native";
-import { router } from "expo-router";
+import { router, Stack } from "expo-router";
+import { useDesktop } from "../lib/desktop";
 import { useApp, useFetch } from "../lib/app-context";
 import { t } from "../lib/i18n";
 import { discard } from "../lib/queue";
@@ -7,8 +8,34 @@ import { useTheme } from "../lib/theme";
 import type { Schedule } from "../lib/types";
 import { Money } from "./ui";
 
+/** Floating "+" on phones; on desktop, a labelled button in the screen's header instead. */
 export function FabButton({ onPress, label }: { onPress: () => void; label?: string }) {
   const theme = useTheme();
+  const desktop = useDesktop();
+  if (desktop) {
+    return (
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onPress}
+              style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+                marginRight: 16,
+                paddingHorizontal: 14,
+                paddingVertical: 7,
+                borderRadius: 8,
+                backgroundColor: theme.brand,
+                opacity: pressed ? 0.8 : hovered ? 0.92 : 1,
+              })}
+            >
+              <Text style={{ color: theme.brandText, fontWeight: "600" }}>+ {label ?? t.newTransaction}</Text>
+            </Pressable>
+          ),
+        }}
+      />
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"

@@ -9,6 +9,7 @@ import { t } from "../../lib/i18n";
 import { formatCents, formatCompact } from "../../lib/money";
 import { monthAxis, monthLabel, PERIODS, previousRange, rangeFor, type Period } from "../../lib/periods";
 import type { CashflowReport, NetWorthReport, SpendingReport } from "../../lib/types";
+import { useDesktop } from "../../lib/desktop";
 import { useTheme } from "../../lib/theme";
 import { REPORTS, type ReportKind } from "../../lib/reports";
 
@@ -24,9 +25,11 @@ export default function ReportScreen() {
   const { invalidate } = useApp();
   const [period, setPeriod] = useState<Period>(kind === "networth" ? "12m" : "month");
   const range = useMemo(() => rangeFor(period), [period]);
+  const desktop = useDesktop();
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={false} onRefresh={invalidate} tintColor={theme.brand} />}>
+    <ScrollView
+      contentContainerStyle={desktop ? { padding: 20, paddingBottom: 40, width: "100%", maxWidth: 1280, alignSelf: "center" } : { padding: 12, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={false} onRefresh={invalidate} tintColor={theme.brand} />}>
       <Stack.Screen options={{ title: meta.title }} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
         {PERIODS.map((p) => {
@@ -63,6 +66,7 @@ function openTransactions(title: string, params: Record<string, string>) {
 
 function CategoryReport({ type, range }: { type: "expense" | "income"; range: Range }) {
   const theme = useTheme();
+  const desktop = useDesktop();
   const [detail, setDetail] = useState(false);
   const r = useFetch<SpendingReport>(`/reports/spending${qs({ ...range, type, level: detail ? "leaf" : "top" })}`);
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
@@ -79,6 +83,7 @@ function CategoryReport({ type, range }: { type: "expense" | "income"; range: Ra
       </View>
       {r.data.items.length ? (
         <HBarList
+          wide={desktop}
           items={r.data.items.map((i) => ({ key: String(i.category_id), label: i.category, value: i.total }))}
           onPress={(key) => {
             const item = r.data!.items.find((i) => String(i.category_id) === key)!;
@@ -94,6 +99,7 @@ function CategoryReport({ type, range }: { type: "expense" | "income"; range: Ra
 
 function PayeeReportView({ range }: { range: Range }) {
   const theme = useTheme();
+  const desktop = useDesktop();
   const r = useFetch<PayeeReport>(`/reports/payees${qs({ ...range, type: "expense", limit: 30 })}`);
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -104,6 +110,7 @@ function PayeeReportView({ range }: { range: Range }) {
       </View>
       {r.data.items.length ? (
         <HBarList
+          wide={desktop}
           items={r.data.items.map((i) => ({ key: String(i.payee_id ?? 0), label: i.payee || t.noPayee, value: i.total }))}
           onPress={(key) => {
             if (key === "0") return;
@@ -120,44 +127,72 @@ function PayeeReportView({ range }: { range: Range }) {
 
 function CashflowView({ range }: { range: Range }) {
   const theme = useTheme();
+  const desktop = useDesktop();
   const r = useFetch<CashflowReport>(`/reports/cashflow${qs(range)}`);
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
+  const chart = (
+    <GroupedBars
+      months={r.data.months.map((m) => ({ key: m.month, label: monthLabel(m.month), axisLabel: monthAxis(m.month), a: m.income, b: m.expenses, net: m.net }))}
+      labels={{ a: t.income, b: t.expense, net: t.net }}
+    />
+  );
+  const totals = (
+    <>
+      <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 2 }}>{t.total}</Text>
+      <Row label={t.income} cents={r.data.totals.income} />
+      <Row label={t.expense} cents={r.data.totals.expenses} />
+      <Row label={t.net} cents={r.data.totals.net} signed />
+    </>
+  );
+  if (desktop) {
+    return (
+      <View style={{ flexDirection: "row", gap: 16, alignItems: "flex-start" }}>
+        <Card style={{ flex: 2 }}>{chart}</Card>
+        <Card style={{ flex: 1 }}>{totals}</Card>
+      </View>
+    );
+  }
   return (
     <Card>
-      <GroupedBars
-        months={r.data.months.map((m) => ({ key: m.month, label: monthLabel(m.month), axisLabel: monthAxis(m.month), a: m.income, b: m.expenses, net: m.net }))}
-        labels={{ a: t.income, b: t.expense, net: t.net }}
-      />
-      <View style={{ marginTop: 12, borderTopWidth: 0.5, borderTopColor: theme.border, paddingTop: 8 }}>
-        <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 2 }}>{t.total}</Text>
-        <Row label={t.income} cents={r.data.totals.income} />
-        <Row label={t.expense} cents={r.data.totals.expenses} />
-        <Row label={t.net} cents={r.data.totals.net} signed />
-      </View>
+      {chart}
+      <View style={{ marginTop: 12, borderTopWidth: 0.5, borderTopColor: theme.border, paddingTop: 8 }}>{totals}</View>
     </Card>
   );
 }
 
 function NetWorthView({ range }: { range: Range }) {
   const theme = useTheme();
+  const desktop = useDesktop();
   const [width, setWidth] = useState(0);
   const r = useFetch<NetWorthReport>(`/reports/net-worth${qs(range)}`);
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const last = r.data.points[r.data.points.length - 1];
+  const chart = (
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <LineChart width={width} points={r.data.points.map((p) => ({ key: p.month, label: monthLabel(p.month), value: p.net_worth, note: p.holdings_estimated ? t.estimated : undefined }))} />
+    </View>
+  );
+  const totals = last ? (
+    <>
+      <Row label={t.kind_asset} cents={last.assets} />
+      <Row label={t.kind_liability} cents={last.liabilities} signed />
+      <Row label={t.netWorth} cents={last.net_worth} />
+    </>
+  ) : null;
+  if (desktop) {
+    return (
+      <View style={{ flexDirection: "row", gap: 16, alignItems: "flex-start" }}>
+        <Card style={{ flex: 2 }}>{chart}</Card>
+        {totals ? <Card style={{ flex: 1 }}>{totals}</Card> : null}
+      </View>
+    );
+  }
   return (
     <Card>
-      <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-        <LineChart width={width} points={r.data.points.map((p) => ({ key: p.month, label: monthLabel(p.month), value: p.net_worth, note: p.holdings_estimated ? t.estimated : undefined }))} />
-      </View>
-      {last ? (
-        <View style={{ marginTop: 12, borderTopWidth: 0.5, borderTopColor: theme.border, paddingTop: 8 }}>
-          <Row label={t.kind_asset} cents={last.assets} />
-          <Row label={t.kind_liability} cents={last.liabilities} signed />
-          <Row label={t.netWorth} cents={last.net_worth} />
-        </View>
-      ) : null}
+      {chart}
+      {totals ? <View style={{ marginTop: 12, borderTopWidth: 0.5, borderTopColor: theme.border, paddingTop: 8 }}>{totals}</View> : null}
     </Card>
   );
 }

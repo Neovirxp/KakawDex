@@ -32,7 +32,8 @@ export default function TabsLayout() {
         headerStyle: { backgroundColor: theme.bg },
         headerTitleStyle: { color: theme.text },
         headerShadowVisible: false,
-        sceneStyle: desktop ? { backgroundColor: theme.bg, width: "100%", maxWidth: 900, alignSelf: "center" } : { backgroundColor: theme.bg },
+        // Each screen lays itself out for the width it gets (tables on desktop, narrow forms where they read better).
+        sceneStyle: { backgroundColor: theme.bg },
       }}
     >
       <Tabs.Screen name="index" options={{ title: t.budget, tabBarIcon: icon("◔") }} />

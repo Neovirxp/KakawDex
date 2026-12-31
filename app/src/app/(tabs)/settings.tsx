@@ -15,7 +15,7 @@ export default function Settings() {
   const { config, disconnect, queue, sync } = useApp();
   const lock = useLock();
   return (
-    <ScrollView contentContainerStyle={{ padding: 12 }}>
+    <ScrollView contentContainerStyle={{ padding: 12, width: "100%", maxWidth: 760, alignSelf: "center" }}>
       <PendingBanner />
       <Card style={{ marginTop: 12 }}>
         <Text style={{ color: theme.muted, fontSize: 13 }}>{t.server}</Text>
