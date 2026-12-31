@@ -90,6 +90,18 @@ describe("budget", () => {
     expect((await call("GET", "/budget/999999?month=2027-01")).status).toBe(404);
   });
 
+  it("gives 12 months of budget totals for the trend chart", async () => {
+    await call("PUT", `/budgets/${cat("Food & Dining")}`, { amount: 500000 });
+    await spend("2027-01-03", -100000, "Groceries");
+    await spend("2026-12-03", -20000, "Groceries");
+    await spend("2026-12-04", -7000, "Fuel"); // no budget
+    const { body } = await call("GET", "/budget/trend?month=2027-01");
+    expect(body.months).toHaveLength(12);
+    expect(body.months.at(-1)).toEqual({ month: "2027-01", budget: 500000, actual: 100000, unbudgeted: 0 });
+    expect(body.months.at(-2)).toEqual({ month: "2026-12", budget: 500000, actual: 20000, unbudgeted: 7000 });
+    expect(body.months[0].month).toBe("2026-02");
+  });
+
   it("refunds reduce spending; transfers and other categories are unbudgeted or ignored", async () => {
     const food = cat("Food & Dining");
     await call("PUT", `/budgets/${food}`, { amount: 100000 });

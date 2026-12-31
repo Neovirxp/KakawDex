@@ -2,6 +2,7 @@ import { router, Stack } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { Bar, BudgetEditor, type BudgetEditing } from "../../components/budget";
+import { MonthBars } from "../../components/charts";
 import { OptionPicker } from "../../components/pickers";
 import { PendingBanner, RemindersBanner, UncategorizedBanner } from "../../components/shared";
 import { Button, ErrorBox, Loading } from "../../components/ui";
@@ -31,6 +32,11 @@ const longMonth = (ym: string) => {
   const s = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
+const shortMonth = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  const s = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "short" }).replace(".", "");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 /** Round up to whole hundreds of pesos, for suggested amounts. */
 const roundUp = (cents: number) => Math.ceil(cents / 10000) * 10000;
 
@@ -42,6 +48,8 @@ export default function Budget() {
   const desktop = useDesktop();
   const [month, setMonth] = useState(thisMonth);
   const r = useFetch<BudgetMonth>(`/budget${qs({ month })}`);
+  // The trend always ends at the current month, so picking a bar doesn't move the chart.
+  const trend = useFetch<{ months: { month: string; budget: number; actual: number; unbudgeted: number }[] }>(`/budget/trend`);
   const cats = useFetch<{ categories: Category[] }>("/categories");
   const [editing, setEditing] = useState<BudgetEditing | null>(null);
   const [adding, setAdding] = useState(false);
@@ -106,7 +114,8 @@ export default function Budget() {
             <Button title={t.budgetAdd} kind="secondary" onPress={() => setAdding(true)} style={{ marginTop: 8 }} />
           </View>
         ) : (
-          <View style={{ margin: 12, padding: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border }}>
+          <View style={{ flexDirection: desktop ? "row" : "column", alignItems: desktop ? "stretch" : undefined }}>
+          <View style={{ margin: 12, marginBottom: desktop ? 12 : 0, padding: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, flex: desktop ? 1 : undefined }}>
             <Text style={{ color: theme.muted, fontSize: 13 }}>{t.budgetExpenses}</Text>
             <Text style={{ color: left < 0 ? theme.negative : theme.text, fontSize: 30, fontWeight: "800", marginTop: 2 }}>
               {left < 0 ? t.budgetOver(formatCents(-left)) : t.budgetLeft(formatCents(left))}
@@ -115,6 +124,18 @@ export default function Budget() {
             <Bar theme={theme} actual={tot.actual} budget={tot.budget} pace={pace} height={10} />
             {pace !== null && pace < 1 ? <Text style={{ color: theme.muted, fontSize: 12, marginTop: 6 }}>{t.budgetPaceHint}</Text> : null}
             {tot.unbudgeted > 0 ? <Text style={{ color: theme.muted, fontSize: 13, marginTop: 8 }}>{t.budgetUnbudgetedTotal(formatCents(tot.unbudgeted))}</Text> : null}
+          </View>
+          <View style={{ margin: 12, padding: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, flex: desktop ? 1.3 : undefined }}>
+            <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 10 }}>{t.budgetTrendTitle}</Text>
+            <MonthBars
+              height={desktop ? 120 : 110}
+              points={(trend.data?.months ?? []).map((m) => ({ key: m.month, label: longMonth(m.month), axisLabel: shortMonth(m.month), value: m.actual }))}
+              reference={tot.budget}
+              referenceLabel={t.budgetRef(formatCents(tot.budget))}
+              selectedKey={month}
+              onSelect={setMonth}
+            />
+          </View>
           </View>
         )}
 

@@ -268,6 +268,22 @@ describe("reports", () => {
     expect(jan.assets).toBe(465_000);
   });
 
+  it("gives each account's month-end balances, and they add up to net worth", async () => {
+    const all = (await ctx.call("GET", "/reports/balances?from=2025-12-01&to=2026-02-28")).body;
+    expect(all.months).toEqual(["2025-12", "2026-01", "2026-02"]);
+    const sum = all.months.map((_: string, i: number) => all.accounts.reduce((s: number, a: any) => s + a.balances[i], 0));
+    const nw = (await ctx.call("GET", "/reports/net-worth?from=2025-12-01&to=2026-02-28")).body.points.map((p: any) => p.net_worth);
+    expect(sum).toEqual(nw);
+    const one = (await ctx.call("GET", `/reports/balances?from=2025-12-01&to=2026-02-28&account_id=${checking}`)).body;
+    expect(one.accounts).toHaveLength(1);
+    expect(one.accounts[0]).toMatchObject({ id: checking, name: "Checking" });
+    expect(one.accounts[0].balances).toEqual(all.accounts.find((a: any) => a.id === checking).balances);
+    // A hidden account is still there when asked for by id.
+    await ctx.call("PATCH", `/accounts/${card}`, { active: false });
+    expect((await ctx.call("GET", `/reports/balances?from=2026-01-01&to=2026-01-31&account_id=${card}`)).body.accounts).toHaveLength(1);
+    expect((await ctx.call("GET", "/reports/balances?from=2026-01-01&to=2026-01-31")).body.accounts.map((a: any) => a.id)).not.toContain(card);
+  });
+
   it("leaves hidden accounts out of net worth unless asked", async () => {
     await ctx.call("PATCH", `/accounts/${card}`, { active: false });
     const visible = (await ctx.call("GET", "/reports/net-worth?from=2026-01-01&to=2026-01-31")).body.points[0];

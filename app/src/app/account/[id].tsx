@@ -1,6 +1,7 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { BalanceChart, useBalances } from "../../components/charts";
 import { RegisterEditRow } from "../../components/RegisterEditRow";
 import { RegisterHeader, RegisterTableRow } from "../../components/RegisterTable";
 import { FabButton, STATUS_MARK } from "../../components/shared";
@@ -124,6 +125,14 @@ export default function Register() {
   const reconcile = () => router.push({ pathname: "/account/reconcile", params: { id: String(accountId), name: account?.name ?? name ?? "" } });
   const newTx = () => router.push({ pathname: "/transaction/edit", params: { account_id: String(accountId) } });
   const showBalance = sort.startsWith("date");
+  const [chart, setChart] = useState(desktop);
+  const history = useBalances(chart ? accountId : null);
+  const chartPanel = chart ? (
+    <View style={{ marginHorizontal: desktop ? 16 : 0, marginBottom: 10, padding: 12, borderRadius: 12, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border }}>
+      <Text style={{ color: theme.muted, fontSize: 12 }}>{t.balanceTrend}</Text>
+      <BalanceChart data={history.data?.accounts.length === 1 ? history.data : undefined} />
+    </View>
+  ) : null;
 
   return (
     <View style={{ flex: 1 }}>
@@ -156,10 +165,12 @@ export default function Register() {
             style={{ flex: 1, maxWidth: 360, height: 36, borderRadius: 8, paddingHorizontal: 12, backgroundColor: theme.chip, color: theme.text, fontSize: 14 }}
           />
           <View style={{ flex: 1 }} />
+          <Button title={chart ? t.hideChart : t.showChart} kind="secondary" onPress={() => setChart((c) => !c)} style={{ paddingHorizontal: 18, height: 38 }} />
           <Button title={t.reconcile} kind="secondary" onPress={reconcile} style={{ paddingHorizontal: 18, height: 38 }} />
           <Button title={`+ ${t.newTransaction}`} onPress={editNew} style={{ paddingHorizontal: 18, height: 38 }} />
         </View>
       ) : null}
+      {desktop ? chartPanel : null}
       {desktop ? <RegisterHeader sort={sort} onSort={setSort} showBalance={showBalance} /> : null}
       <View style={{ paddingHorizontal: 16, paddingBottom: 8, display: desktop ? "none" : "flex" }}>
         {account ? (
@@ -173,6 +184,12 @@ export default function Register() {
             ) : null}
           </>
         ) : null}
+        {account ? (
+          <Pressable onPress={() => setChart((c) => !c)} hitSlop={6} style={{ marginTop: 4 }}>
+            <Text style={{ color: theme.brand, fontSize: 13 }}>{chart ? t.hideChart : t.showChart}</Text>
+          </Pressable>
+        ) : null}
+        {desktop ? null : chartPanel}
         <TextInput
           value={query}
           onChangeText={setQuery}

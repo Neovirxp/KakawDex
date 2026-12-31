@@ -218,3 +218,14 @@ export function budgetLine(db: DB, categoryId: number, month: string) {
     months,
   };
 }
+
+/** The budget's expense totals for the 12 months ending at `month` (today's budgets applied to each month). */
+export function budgetTrend(db: DB, month: string) {
+  const months = [];
+  for (let k = 11; k >= 0; k--) {
+    const m = shiftMonth(month, -k);
+    const b = budgetMonth(db, m, monthRange(m).to);
+    months.push({ month: m, ...b.totals.expense });
+  }
+  return { month, months };
+}

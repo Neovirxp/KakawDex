@@ -191,3 +191,11 @@ export interface BudgetLine {
   transactions: { id: number; date: string; account_name: string; payee: string | null; memo: string | null; amount: number; category_id: number; category: string; split_count: number }[];
   months: { month: string; actual: number }[];
 }
+
+export interface BalancesReport {
+  from: string;
+  to: string;
+  months: string[];
+  holdings_estimated: boolean[];
+  accounts: { id: number; name: string; kind: AccountKind; active: boolean; balances: number[] }[];
+}

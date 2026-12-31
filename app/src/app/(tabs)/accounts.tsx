@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, SectionList, Text, View } from "react-native";
+import { BalanceChart, Sparkline, useBalances, useSeries } from "../../components/charts";
 import { FabButton, PendingBanner } from "../../components/shared";
 import { ErrorBox, Loading, Money } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
@@ -12,11 +13,15 @@ import { useTheme } from "../../lib/theme";
 
 export default function Accounts() {
   const theme = useTheme();
+  const series = useSeries();
   const { invalidate, sync } = useApp();
   const { data, error, loading, reload } = useFetch<{ as_of: string; accounts: Account[] }>("/accounts");
   const [showHidden, setShowHidden] = useState(false);
   const groups = useAccountGroups();
   const desktop = useDesktop();
+  const history = useBalances();
+  const trend = useMemo(() => new Map((history.data?.accounts ?? []).map((a) => [a.id, a.balances])), [history.data]);
+  const groupTrend = (ids: number[]) => (history.data ? history.data.months.map((_, i) => ids.reduce((s, id) => s + (trend.get(id)?.[i] ?? 0), 0)) : []);
 
   const { sections, netWorth, hiddenCount } = useMemo(() => {
     const accounts = data?.accounts ?? [];
@@ -30,6 +35,7 @@ export default function Accounts() {
           title: GROUPS.find((g) => g.key === key)!.title,
           total: items.filter((a) => a.active).reduce((s, a) => s + a.balance, 0),
           count: items.length,
+          ids: items.filter((a) => a.active).map((a) => a.id),
           collapsed,
           // A collapsed group keeps its header and total but renders no rows.
           data: collapsed ? [] : items,
@@ -64,9 +70,38 @@ export default function Accounts() {
               <Text style={{ color: theme.brand, fontSize: 15 }}>{t.arrange}</Text>
             </Pressable>
           </View>
+          <View style={{ flexDirection: "row", gap: 16, alignItems: "stretch" }}>
+            <View style={{ flex: 2, padding: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border }}>
+              <Text style={{ color: theme.muted, fontSize: 13 }}>{t.netWorthTrend}</Text>
+              <BalanceChart data={history.data} />
+            </View>
+            <View style={{ flex: 1, padding: 16, borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border }}>
+              <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 6 }}>{t.byGroup}</Text>
+              {/* Debts are drawn by size; their amounts keep the sign. */}
+              {sections.map((sec) => (
+                <View key={sec.key} style={{ paddingVertical: 6 }}>
+                  <View style={{ flexDirection: "row", marginBottom: 4 }}>
+                    <Text style={{ color: theme.text, fontSize: 13, flex: 1 }}>{sec.title}</Text>
+                    <Money cents={sec.total} style={{ fontSize: 13, fontVariant: ["tabular-nums"] }} />
+                  </View>
+                  <View style={{ height: 8, borderRadius: 4, backgroundColor: theme.chip }}>
+                    <View
+                      style={{
+                        width: `${Math.max(1, (Math.abs(sec.total) / Math.max(1, ...sections.map((x) => Math.abs(x.total)))) * 100)}%`,
+                        height: 8,
+                        borderRadius: 4,
+                        backgroundColor: sec.total < 0 ? theme.negative : series.s1,
+                      }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
           <View style={{ borderRadius: 14, backgroundColor: theme.card, borderWidth: 0.5, borderColor: theme.border, overflow: "hidden" }}>
             <View style={{ flexDirection: "row", gap: 16, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: theme.border }}>
               <Text style={[hcell, { flex: 1, textAlign: "left" }]}>{t.tableAccount}</Text>
+              <Text style={[hcell, { width: 130, textAlign: "center" }]}>{t.last12Short}</Text>
               <Text style={[hcell, { width: 110 }]}>{t.tableTransactions}</Text>
               <Text style={[hcell, { width: 150 }]}>{t.tableScheduled}</Text>
               <Text style={[hcell, { width: 160 }]}>{t.tableBalance}</Text>
@@ -83,6 +118,10 @@ export default function Accounts() {
                     {sec.collapsed ? "▶" : "▼"} {sec.title.toUpperCase()}
                     {sec.collapsed ? ` · ${sec.count}` : ""}
                   </Text>
+                  <View style={{ width: 130, alignItems: "center" }}>
+                    <Sparkline values={groupTrend(sec.ids)} />
+                  </View>
+                  <View style={{ width: 110 + 150 + 16 }} />
                   <Money cents={sec.total} colored={false} style={{ ...num, width: 160, color: theme.text, fontWeight: "700" }} />
                 </Pressable>
                 {sec.data.map((a) => (
@@ -107,6 +146,9 @@ export default function Accounts() {
                       {a.name}
                       {a.active ? "" : ` · ${t.tableHiddenOne}`}
                     </Text>
+                    <View style={{ width: 130, alignItems: "center" }}>
+                      <Sparkline values={trend.get(a.id) ?? []} />
+                    </View>
                     <Text style={[num, { width: 110, color: theme.muted }]}>{a.transaction_count.toLocaleString()}</Text>
                     <View style={{ width: 150, alignItems: "flex-end" }}>
                       {a.future_amount ? <Money cents={a.future_amount} sign style={num} /> : <Text style={[num, { color: theme.muted }]}>—</Text>}
@@ -152,6 +194,10 @@ export default function Accounts() {
                   <Text style={{ color: theme.brand, fontSize: 15 }}>{t.arrange}</Text>
                 </Pressable>
               </View>
+            </View>
+            <View style={{ marginHorizontal: 12, marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: theme.card }}>
+              <Text style={{ color: theme.muted, fontSize: 13 }}>{t.netWorthTrend}</Text>
+              <BalanceChart data={history.data} />
             </View>
           </View>
         }

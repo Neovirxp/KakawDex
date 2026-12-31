@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, Text, useColorScheme, View } from "react-native";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
+import { useFetch } from "../lib/app-context";
+import { qs } from "../lib/api";
 import { formatCents, formatCompact } from "../lib/money";
+import { monthLabel, rangeFor } from "../lib/periods";
+import type { BalancesReport } from "../lib/types";
 import { useTheme } from "../lib/theme";
 
 // Validated categorical slots (dataviz reference palette), selected per mode.
@@ -255,6 +259,52 @@ export function MonthBars({
           </View>
         ) : null}
       </View>
+    </View>
+  );
+}
+
+/** A tiny trend line for a table cell: no axes, the last point marked. Colour follows the change (up/down). */
+export function Sparkline({ values, width = 120, height = 26 }: { values: number[]; width?: number; height?: number }) {
+  const theme = useTheme();
+  const { s1 } = useSeries();
+  if (values.length < 2) return <View style={{ width, height }} />;
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (min === max) {
+    min -= 1;
+    max += 1;
+  }
+  const x = (i: number) => 2 + (i / (values.length - 1)) * (width - 6);
+  const y = (v: number) => 3 + (1 - (v - min) / (max - min)) * (height - 6);
+  const last = values.length - 1;
+  return (
+    <Svg width={width} height={height} accessibilityLabel={`${formatCents(values[0])} → ${formatCents(values[last])}`}>
+      <Polyline points={values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} fill="none" stroke={s1} strokeWidth={1.5} strokeLinejoin="round" />
+      <Circle cx={x(last)} cy={y(values[last])} r={2.5} fill={s1} stroke={theme.card} strokeWidth={1} />
+    </Svg>
+  );
+}
+
+/** Month-end balances of the last 12 months, per account (all visible ones, or just `accountId`). */
+export function useBalances(accountId?: number | null) {
+  const range = useMemo(() => rangeFor("12m"), []);
+  // null = don't fetch (e.g. the chart is hidden).
+  return useFetch<BalancesReport>(accountId === null ? null : `/reports/balances${qs({ ...range, account_id: accountId })}`);
+}
+
+/** Balance over the last 12 months for one account, or the sum of several. */
+export function BalanceChart({ data, ids }: { data: BalancesReport | undefined; ids?: number[] }) {
+  const [width, setWidth] = useState(0);
+  const accounts = data ? (ids ? data.accounts.filter((a) => ids.includes(a.id)) : data.accounts) : [];
+  const points = (data?.months ?? []).map((m, i) => ({
+    key: m,
+    label: monthLabel(m),
+    value: accounts.reduce((s, a) => s + a.balances[i], 0),
+  }));
+  // The measuring view is there from the start, so its width is known by the time the data arrives.
+  return (
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ minHeight: 190 }}>
+      {points.length && width > 0 ? <LineChart width={width} points={points} /> : null}
     </View>
   );
 }

@@ -89,6 +89,8 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | POST | `/transactions` | create; send a `client_id` so offline retries are idempotent |
 | PATCH | `/transactions/:id/status` | uncleared / cleared / reconciled |
 | GET | `/transactions/uncategorized` | transactions with a split that has no category or transfer (reconcile adjustments excluded), each with a suggested category; `/transactions/uncategorized/count` for badges |
+| GET | `/budget/trend?month=YYYY-MM` | budgeted spending, budget and unbudgeted totals for the 12 months ending at `month` |
+| GET | `/reports/balances?from=&to=&account_id=&include_hidden=` | month-end balance of each account (or one) over the range, for charts |
 | GET | `/budget/:category_id?month=YYYY-MM` | one budget line: budget vs actual, the subcategories it covers, sub-budgets, the split lines behind it and the last 12 months |
 | POST | `/transactions/categorize` | `{items: [{id, category_id \| transfer_account_id}]}`: categorize single-split transactions, all or nothing |
 | GET | `/reports/spending?from=&to=&type=expense\|income&level=top\|leaf` | totals by category |

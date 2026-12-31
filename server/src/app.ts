@@ -34,12 +34,12 @@ import {
   updateTransaction,
 } from "./ledger.js";
 import { backupNow, listBackups } from "./backup.js";
-import { budgetInput, budgetLine, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
+import { budgetInput, budgetLine, budgetMonth, budgetTrend, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
 import { matchStatement, parseStatement, pdfRows } from "./statement.js";
 import { categorizeInput, categorizeMany, countUncategorized, listUncategorized } from "./categorize.js";
-import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
+import { accountBalances, byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -159,6 +159,10 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
     const q = z.object({ month: monthParam.optional() }).parse(req.query);
     return budgetMonth(db, q.month ?? today().slice(0, 7));
   });
+  app.get("/budget/trend", async (req) => {
+    const q = z.object({ month: monthParam.optional() }).parse(req.query);
+    return budgetTrend(db, q.month ?? today().slice(0, 7));
+  });
   app.get("/budget/:id", async (req) => {
     const q = z.object({ month: monthParam.optional() }).parse(req.query);
     return budgetLine(db, idParam.parse(req.params).id, q.month ?? today().slice(0, 7));
@@ -261,6 +265,12 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
     return byPayee(db, { ...range(q), type: q.type, account_id: q.account_id, limit: q.limit });
   });
   app.get("/reports/cashflow", async (req) => cashflow(db, range(rangeQuery.parse(req.query))));
+  app.get("/reports/balances", async (req) => {
+    const q = rangeQuery
+      .extend({ include_hidden: z.enum(["true", "false"]).optional(), account_id: z.coerce.number().int().positive().optional() })
+      .parse(req.query);
+    return accountBalances(db, { ...range(q), include_hidden: q.include_hidden === "true", account_id: q.account_id });
+  });
   app.get("/reports/net-worth", async (req) => {
     const q = rangeQuery.extend({ include_hidden: z.enum(["true", "false"]).optional() }).parse(req.query);
     return netWorth(db, { ...range(q), include_hidden: q.include_hidden === "true" });

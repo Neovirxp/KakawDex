@@ -125,15 +125,15 @@ export function cashflow(db: DB, opts: { from: string; to: string }) {
  * account's first investment transaction. Without this, cash spent buying them would show as a
  * loss until the current month.
  */
-export function netWorth(db: DB, opts: { from: string; to: string; include_hidden?: boolean }) {
-  // Like Quicken's sidebar, hidden (inactive) accounts are left out unless asked for.
+/**
+ * Month-end balance of each account over a range (cash plus, from the month the account started holding
+ * investments, today's holdings value, which is an estimate for past months).
+ */
+export function accountBalances(db: DB, opts: { from: string; to: string; include_hidden?: boolean; account_id?: number }) {
   const accounts = db
-    .prepare("SELECT id, kind FROM accounts WHERE active = 1 OR @all = 1")
-    .all({ all: opts.include_hidden ? 1 : 0 }) as { id: number; kind: string }[];
-  const kind = new Map(accounts.map((a) => [a.id, a.kind]));
+    .prepare("SELECT id, name, kind, active FROM accounts WHERE (active = 1 OR @all = 1) AND (@id IS NULL OR id = @id) ORDER BY sort_order, name")
+    .all({ all: opts.include_hidden || opts.account_id ? 1 : 0, id: opts.account_id ?? null }) as { id: number; name: string; kind: string; active: number }[];
   const months = monthsBetween(opts.from, opts.to);
-
-  // Balance per account before the range, then monthly deltas inside it.
   const opening = new Map<number, number>();
   for (const r of db
     .prepare("SELECT account_id, sum(amount) AS bal FROM transactions WHERE date < @start GROUP BY 1")
@@ -154,26 +154,46 @@ export function netWorth(db: DB, opts: { from: string; to: string; include_hidde
     )
     .all() as { account_id: number; v: number; since: string | null }[];
   const currentMonth = today().slice(0, 7);
+  const byMonth = new Map<string, Map<number, number>>();
+  for (const d of deltas) (byMonth.get(d.month) ?? byMonth.set(d.month, new Map()).get(d.month)!).set(d.account_id, d.delta);
 
+  const series = new Map(accounts.map((a) => [a.id, [] as number[]]));
+  const estimated: boolean[] = [];
   const bal = new Map(opening);
-  const points = months.map((month) => {
-    for (const d of deltas) if (d.month === month) bal.set(d.account_id, (bal.get(d.account_id) ?? 0) + d.delta);
-    const withHoldings = new Map(bal);
-    let holdingsEstimated = false;
-    for (const h of holdings) {
-      if (month < (h.since ?? currentMonth)) continue;
-      withHoldings.set(h.account_id, (withHoldings.get(h.account_id) ?? 0) + h.v);
-      if (month < currentMonth) holdingsEstimated = true;
+  for (const month of months) {
+    for (const [id, delta] of byMonth.get(month) ?? []) bal.set(id, (bal.get(id) ?? 0) + delta);
+    let est = false;
+    for (const a of accounts) {
+      let v = bal.get(a.id) ?? 0;
+      for (const h of holdings) {
+        if (h.account_id !== a.id || month < (h.since ?? currentMonth)) continue;
+        v += h.v;
+        if (month < currentMonth) est = true;
+      }
+      series.get(a.id)!.push(v);
     }
+    estimated.push(est);
+  }
+  return {
+    from: opts.from,
+    to: opts.to,
+    months,
+    holdings_estimated: estimated,
+    accounts: accounts.map((a) => ({ id: a.id, name: a.name, kind: a.kind, active: !!a.active, balances: series.get(a.id)! })),
+  };
+}
+
+export function netWorth(db: DB, opts: { from: string; to: string; include_hidden?: boolean }) {
+  // Like Quicken's sidebar, hidden (inactive) accounts are left out unless asked for.
+  const b = accountBalances(db, opts);
+  const points = b.months.map((month, i) => {
     let assets = 0;
     let liabilities = 0;
-    for (const [id, b] of withHoldings) {
-      if (!kind.has(id)) continue;
-      const k = kind.get(id);
-      if (k === "credit" || k === "liability") liabilities += b;
-      else assets += b;
+    for (const a of b.accounts) {
+      if (a.kind === "credit" || a.kind === "liability") liabilities += a.balances[i];
+      else assets += a.balances[i];
     }
-    return { month, date: monthEnd(month) > opts.to ? opts.to : monthEnd(month), assets, liabilities, net_worth: assets + liabilities, holdings_estimated: holdingsEstimated };
+    return { month, date: monthEnd(month) > opts.to ? opts.to : monthEnd(month), assets, liabilities, net_worth: assets + liabilities, holdings_estimated: b.holdings_estimated[i] };
   });
   return { ...opts, include_hidden: !!opts.include_hidden, points };
 }
