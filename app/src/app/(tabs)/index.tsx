@@ -1,7 +1,7 @@
 import { router, Stack } from "expo-router";
 import { useMemo, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Bar, BudgetEditor, type BudgetEditing } from "../../components/budget";
 import { OptionPicker } from "../../components/pickers";
 import { PendingBanner, RemindersBanner, UncategorizedBanner } from "../../components/shared";
 import { Button, ErrorBox, Loading } from "../../components/ui";
@@ -9,7 +9,7 @@ import { qs } from "../../lib/api";
 import { useApp, useFetch } from "../../lib/app-context";
 import { confirm, notify } from "../../lib/confirm";
 import { t } from "../../lib/i18n";
-import { centsToInput, formatCents, parseAmount, tidyAmountText } from "../../lib/money";
+import { formatCents } from "../../lib/money";
 import { useTheme, type Theme } from "../../lib/theme";
 import type { BudgetItem, BudgetMonth, Category } from "../../lib/types";
 
@@ -31,7 +31,6 @@ const longMonth = (ym: string) => {
 /** Round up to whole hundreds of pesos, for suggested amounts. */
 const roundUp = (cents: number) => Math.ceil(cents / 10000) * 10000;
 
-type Editing = { category_id: number; category: string; budget?: number; avg_3m: number };
 
 /** Home screen: this month's spending against a fixed monthly budget per category. */
 export default function Budget() {
@@ -40,7 +39,7 @@ export default function Budget() {
   const [month, setMonth] = useState(thisMonth);
   const r = useFetch<BudgetMonth>(`/budget${qs({ month })}`);
   const cats = useFetch<{ categories: Category[] }>("/categories");
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editing, setEditing] = useState<BudgetEditing | null>(null);
   const [adding, setAdding] = useState(false);
 
   const b = r.data;
@@ -56,6 +55,8 @@ export default function Budget() {
       .sort((x, y) => (x.type === y.type ? x.path.localeCompare(y.path) : x.type === "expense" ? -1 : 1))
       .map((c) => ({ key: String(c.id), label: c.path, prefix: c.type === "income" ? t.budgetIncome : undefined }));
   }, [cats.data, b]);
+
+  const openLine = (id: number) => router.push({ pathname: "/budget/[id]", params: { id: String(id), month } });
 
   async function suggest() {
     const picks = loose.filter((u) => u.avg_3m > 0);
@@ -114,12 +115,12 @@ export default function Budget() {
         )}
 
         {expenses.map((i) => (
-          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => setEditing(i)} />
+          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
         ))}
 
         {income.length ? <Header theme={theme} title={t.budgetIncome} /> : null}
         {income.map((i) => (
-          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => setEditing(i)} />
+          <BudgetRow key={i.category_id} item={i} pace={pace} theme={theme} onPress={() => openLine(i.category_id)} />
         ))}
 
         {!empty ? (
@@ -132,14 +133,14 @@ export default function Budget() {
         {loose.map((u) => (
           <Pressable
             key={u.category_id}
-            onPress={() => setEditing(u)}
+            onPress={() => openLine(u.category_id)}
             style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 11, opacity: pressed ? 0.6 : 1 })}
           >
             <Text style={{ color: theme.text, flex: 1, fontSize: 15 }} numberOfLines={1}>
               {u.category}
             </Text>
             <Text style={{ color: theme.muted, fontSize: 15, marginRight: 10 }}>{formatCents(u.actual)}</Text>
-            <Text style={{ color: theme.brand, fontSize: 20 }}>+</Text>
+            <Text style={{ color: theme.brand, fontSize: 20 }}>›</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -156,7 +157,7 @@ export default function Budget() {
           setEditing({ category_id: id, category: o.label, avg_3m: u?.avg_3m ?? 0 });
         }}
       />
-      {editing ? <BudgetEditor key={editing.category_id} editing={editing} month={b} onClose={() => setEditing(null)} /> : null}
+      {editing ? <BudgetEditor key={editing.category_id} editing={editing} onClose={() => setEditing(null)} /> : null}
     </View>
   );
 }
@@ -166,18 +167,6 @@ function Header({ theme, title }: { theme: Theme; title: string }) {
     <Text style={{ color: theme.muted, fontSize: 13, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, paddingHorizontal: 16, paddingTop: 22, paddingBottom: 4 }}>
       {title}
     </Text>
-  );
-}
-
-/** Progress bar. For spending: red over budget, amber ahead of the month's pace, green otherwise. */
-function Bar({ theme, actual, budget, pace, height = 6, income }: { theme: Theme; actual: number; budget: number; pace: number | null; height?: number; income?: boolean }) {
-  const ratio = budget > 0 ? Math.max(0, actual / budget) : 0;
-  const color = income ? theme.positive : ratio > 1 ? theme.negative : pace !== null && pace < 1 && ratio > pace + 0.1 ? theme.warning : theme.positive;
-  return (
-    <View style={{ height, borderRadius: height / 2, backgroundColor: theme.chip, overflow: "hidden" }}>
-      <View style={{ width: `${Math.min(1, ratio) * 100}%`, height, borderRadius: height / 2, backgroundColor: color }} />
-      {pace !== null && pace < 1 ? <View style={{ position: "absolute", left: `${pace * 100}%`, top: 0, bottom: 0, width: 2, backgroundColor: theme.text, opacity: 0.45 }} /> : null}
-    </View>
   );
 }
 
@@ -205,84 +194,3 @@ function BudgetRow({ item, pace, theme, onPress }: { item: BudgetItem; pace: num
   );
 }
 
-function BudgetEditor({ editing, month, onClose }: { editing: Editing; month: BudgetMonth; onClose: () => void }) {
-  const theme = useTheme();
-  const { api, invalidate } = useApp();
-  const [text, setText] = useState(editing.budget ? centsToInput(editing.budget) : "");
-  const [saving, setSaving] = useState(false);
-
-  async function run(fn: () => Promise<unknown>) {
-    setSaving(true);
-    try {
-      await fn();
-      invalidate();
-      onClose();
-    } catch (e) {
-      notify(t.error, (e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  const save = () => {
-    const cents = parseAmount(text);
-    if (!cents || cents <= 0) return notify(t.error, t.budgetAmount);
-    run(() => api(`/budgets/${editing.category_id}`, { method: "PUT", body: { amount: Math.abs(cents) } }));
-  };
-  const remove = async () => {
-    if (await confirm(t.budgetRemove, t.budgetRemoveConfirm(editing.category), t.budgetRemove)) run(() => api(`/budgets/${editing.category_id}`, { method: "DELETE" }));
-  };
-
-  return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", padding: 16 }}>
-            <Text style={{ color: theme.text, fontSize: 18, fontWeight: "600", flex: 1 }} numberOfLines={2}>
-              {editing.category}
-            </Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Text style={{ color: theme.brand, fontSize: 16 }}>{t.cancel}</Text>
-            </Pressable>
-          </View>
-          <View style={{ paddingHorizontal: 16 }}>
-            <Text style={{ color: theme.muted, fontSize: 13, marginBottom: 4 }}>{t.budgetAmount}</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.card, paddingHorizontal: 12 }}>
-              <Text style={{ color: theme.muted, fontSize: 22 }}>$</Text>
-              <TextInput
-                accessibilityLabel={t.budgetAmount}
-                value={text}
-                onChangeText={setText}
-                onBlur={() => setText(tidyAmountText(text))}
-                keyboardType="decimal-pad"
-                autoFocus={!editing.budget}
-                placeholder="0.00"
-                placeholderTextColor={theme.muted}
-                style={{ flex: 1, height: 52, fontSize: 22, color: theme.text, marginLeft: 6 }}
-              />
-            </View>
-            {editing.avg_3m > 0 ? (
-              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 10 }}>
-                <Text style={{ color: theme.muted, fontSize: 14, flex: 1 }}>{t.budgetAvg(formatCents(editing.avg_3m))}</Text>
-                <Pressable accessibilityRole="button" onPress={() => setText(centsToInput(roundUp(editing.avg_3m)))} hitSlop={8}>
-                  <Text style={{ color: theme.brand, fontSize: 14 }}>{t.budgetUseAvg}</Text>
-                </Pressable>
-              </View>
-            ) : null}
-            <Button title={t.save} onPress={save} loading={saving} style={{ marginTop: 24 }} />
-            {editing.budget ? <Button title={t.budgetRemove} kind="danger" onPress={remove} style={{ marginTop: 8 }} /> : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                onClose();
-                router.push({ pathname: "/report/transactions", params: { title: editing.category, category_id: String(editing.category_id), from: month.from, to: month.to } });
-              }}
-              style={{ padding: 16, alignItems: "center" }}
-            >
-              <Text style={{ color: theme.brand }}>{t.budgetSeeTransactions}</Text>
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
-  );
-}

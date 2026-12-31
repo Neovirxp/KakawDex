@@ -34,7 +34,7 @@ import {
   updateTransaction,
 } from "./ledger.js";
 import { backupNow, listBackups } from "./backup.js";
-import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
+import { budgetInput, budgetLine, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
 import { matchStatement, parseStatement, pdfRows } from "./statement.js";
@@ -158,6 +158,10 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
   app.get("/budget", async (req) => {
     const q = z.object({ month: monthParam.optional() }).parse(req.query);
     return budgetMonth(db, q.month ?? today().slice(0, 7));
+  });
+  app.get("/budget/:id", async (req) => {
+    const q = z.object({ month: monthParam.optional() }).parse(req.query);
+    return budgetLine(db, idParam.parse(req.params).id, q.month ?? today().slice(0, 7));
   });
   app.get("/budgets", async () => ({ budgets: listBudgets(db) }));
   app.put("/budgets/:id", async (req) => setBudget(db, idParam.parse(req.params).id, budgetInput.parse(req.body).amount));

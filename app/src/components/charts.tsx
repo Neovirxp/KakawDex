@@ -140,6 +140,98 @@ export function LineChart({ points, width }: { points: { key: string; label: str
   }
 }
 
+/**
+ * One value per month as vertical bars, with an optional reference line (a budget) and tap/hover to read a
+ * month. Negative values hang below the baseline. The selected month is solid, the rest faded.
+ */
+export function MonthBars({
+  points,
+  reference,
+  referenceLabel,
+  height = 140,
+  selectedKey,
+  onSelect,
+}: {
+  points: { key: string; label: string; axisLabel: string; value: number }[];
+  reference?: number | null;
+  referenceLabel?: string;
+  height?: number;
+  selectedKey?: string;
+  onSelect?: (key: string) => void;
+}) {
+  const theme = useTheme();
+  const { s1 } = useSeries();
+  const [hover, setHover] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  if (!points.length) return null;
+  const sel = hover ?? selectedKey ?? own ?? points[points.length - 1].key;
+  const active = points.find((p) => p.key === sel) ?? points[points.length - 1];
+  const top = Math.max(0, reference ?? 0, ...points.map((p) => p.value));
+  const bottom = Math.min(0, ...points.map((p) => p.value));
+  const span = top - bottom || 1;
+  const H = height;
+  const zero = (top / span) * H;
+  const refY = reference != null && reference > 0 ? ((top - reference) / span) * H : null;
+  return (
+    <View>
+      <View style={{ height: H, flexDirection: "row", alignItems: "stretch" }}>
+        {points.map((p) => {
+          const h = Math.max(p.value ? 2 : 0, (Math.abs(p.value) / span) * H);
+          const isSel = p.key === active.key;
+          return (
+            <Pressable
+              key={p.key}
+              accessibilityLabel={`${p.label}: ${formatCents(p.value)}`}
+              onPress={() => (onSelect ? onSelect(p.key) : setOwn(p.key))}
+              onHoverIn={() => setHover(p.key)}
+              onHoverOut={() => setHover(null)}
+              style={{ flex: 1, alignItems: "center" }}
+            >
+              <View
+                style={{
+                  position: "absolute",
+                  top: p.value >= 0 ? zero - h : zero,
+                  width: "62%",
+                  maxWidth: 28,
+                  height: h,
+                  backgroundColor: s1,
+                  opacity: isSel ? 1 : 0.45,
+                  borderTopLeftRadius: p.value >= 0 ? 4 : 0,
+                  borderTopRightRadius: p.value >= 0 ? 4 : 0,
+                  borderBottomLeftRadius: p.value < 0 ? 4 : 0,
+                  borderBottomRightRadius: p.value < 0 ? 4 : 0,
+                }}
+              />
+            </Pressable>
+          );
+        })}
+        <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: zero, height: 1, backgroundColor: theme.border }} />
+        {refY != null ? (
+          <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: refY, borderTopWidth: 1.5, borderStyle: "dashed", borderColor: theme.text, opacity: 0.55 }} />
+        ) : null}
+      </View>
+      <View style={{ flexDirection: "row" }}>
+        {points.map((p, idx) => (
+          <Text key={p.key} style={{ flex: 1, textAlign: "center", color: p.key === active.key ? theme.text : theme.muted, fontSize: 10, marginTop: 4 }} numberOfLines={1} ellipsizeMode="clip">
+            {points.length <= 12 || idx % Math.ceil(points.length / 12) === 0 ? p.axisLabel : ""}
+          </Text>
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", marginTop: 8, gap: 12 }}>
+        <Text style={{ color: theme.text, fontWeight: "600", flex: 1 }}>
+          {active.label}: {formatCents(active.value)}
+        </Text>
+        {refY != null && referenceLabel ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ width: 16, borderTopWidth: 1.5, borderStyle: "dashed", borderColor: theme.text, opacity: 0.55 }} />
+            <Text style={{ color: theme.muted, fontSize: 12 }}>{referenceLabel}</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 function Legend({ color, label }: { color: string; label: string }) {
   const theme = useTheme();
   return (

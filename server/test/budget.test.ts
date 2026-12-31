@@ -47,6 +47,49 @@ describe("budget", () => {
     expect(b.totals.expense).toEqual({ budget: 520000, actual: 130000, unbudgeted: 0 });
   });
 
+  it("details one budget line: what it covers, the lines behind it, sub-budgets apart, and a 12-month trend", async () => {
+    const food = cat("Food & Dining");
+    await call("PUT", `/budgets/${food}`, { amount: 500000 });
+    await call("PUT", `/budgets/${cat("Restaurants")}`, { amount: 100000 });
+    await spend("2027-01-03", -100000, "Groceries");
+    await spend("2027-01-05", 5000, "Groceries"); // refund
+    await spend("2027-01-10", -30000, "Restaurants"); // its own budget
+    await spend("2027-01-12", -7000, "Food & Dining");
+    await spend("2026-11-20", -40000, "Groceries");
+    await call("POST", "/transactions", {
+      account_id: checking, date: "2027-01-15", payee: "Mixed",
+      splits: [{ amount: -2000, category_id: cat("Coffee Shops") }, { amount: -9000, category_id: cat("Pharmacy") }],
+    });
+    // A transfer is never spending.
+    await call("POST", "/transactions", { account_id: checking, date: "2027-01-16", splits: [{ amount: -1234, transfer_account_id: savings }] });
+
+    const { status, body } = await call("GET", `/budget/${food}?month=2027-01`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ category: "Food & Dining", budget: 500000, actual: 104000, remaining: 396000 });
+    expect(body.actual).toBe(budgetMonth(db, "2027-01", "2027-01-31").items.find((i) => i.category_id === food)!.actual);
+    expect(body.parts.map((p: any) => [p.category, p.actual])).toEqual([
+      ["Food & Dining:Groceries", 95000],
+      ["Food & Dining", 7000],
+      ["Food & Dining:Coffee Shops", 2000],
+    ]);
+    expect(body.sub_budgets).toEqual([{ category_id: cat("Restaurants"), category: "Food & Dining:Restaurants", actual: 30000, own_budget: 100000 }]);
+    expect(body.transactions.map((x: any) => [x.date, x.amount])).toEqual([
+      ["2027-01-15", -2000], // only this budget's share of the split
+      ["2027-01-12", -7000],
+      ["2027-01-05", 5000],
+      ["2027-01-03", -100000],
+    ]);
+    expect(body.months).toHaveLength(12);
+    expect(body.months.at(-1)).toEqual({ month: "2027-01", actual: 104000 });
+    expect(body.months.find((m: any) => m.month === "2026-11").actual).toBe(40000);
+    expect(body.months[0].month).toBe("2026-02");
+
+    // An unbudgeted top-level category works the same way, with no budget.
+    const pharmacy = await call("GET", `/budget/${cat("Health & Fitness")}?month=2027-01`);
+    expect(pharmacy.body).toMatchObject({ budget: null, remaining: null, actual: 9000 });
+    expect((await call("GET", "/budget/999999?month=2027-01")).status).toBe(404);
+  });
+
   it("refunds reduce spending; transfers and other categories are unbudgeted or ignored", async () => {
     const food = cat("Food & Dining");
     await call("PUT", `/budgets/${food}`, { amount: 100000 });

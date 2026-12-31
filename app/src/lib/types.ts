@@ -175,3 +175,19 @@ export interface UncategorizedItem {
   split_count: number;
   suggestion: CategorySuggestion | null;
 }
+
+export interface BudgetLine {
+  month: string;
+  from: string;
+  to: string;
+  category_id: number;
+  category: string;
+  type: "expense" | "income";
+  budget: number | null;
+  actual: number;
+  remaining: number | null;
+  parts: { category_id: number; category: string; actual: number; own_budget: null }[];
+  sub_budgets: { category_id: number; category: string; actual: number; own_budget: number }[];
+  transactions: { id: number; date: string; account_name: string; payee: string | null; memo: string | null; amount: number; category_id: number; category: string; split_count: number }[];
+  months: { month: string; actual: number }[];
+}

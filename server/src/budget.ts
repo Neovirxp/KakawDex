@@ -37,13 +37,12 @@ function totalsByCategory(db: DB, from: string, to: string) {
  * above it (so a budget on "Food" covers "Food:Restaurants" unless that one has its own budget); nothing is
  * counted twice. Spending under no budget is grouped by its top-level category as "unbudgeted".
  */
-export function budgetMonth(db: DB, month: string, now = today()) {
+/** Categories, budgets, and which budget line (or unbudgeted top-level category) each category's spending counts toward. */
+function ownership(db: DB) {
   const cats = new Map(
     (db.prepare("SELECT id, parent_id, type, active FROM categories").all() as { id: number; parent_id: number | null; type: string; active: number }[]).map((c) => [c.id, c]),
   );
   const budgets = new Map((db.prepare("SELECT category_id, amount FROM budgets").all() as { category_id: number; amount: number }[]).map((b) => [b.category_id, b.amount]));
-  const paths = categoryPaths(db);
-
   const owner = (id: number): { id: number; budgeted: boolean } => {
     let c = cats.get(id);
     let top = id;
@@ -54,6 +53,12 @@ export function budgetMonth(db: DB, month: string, now = today()) {
     }
     return { id: top, budgeted: false };
   };
+  return { cats, budgets, owner };
+}
+
+export function budgetMonth(db: DB, month: string, now = today()) {
+  const { cats, budgets, owner } = ownership(db);
+  const paths = categoryPaths(db);
 
   const collect = (from: string, to: string) => {
     const budgeted = new Map<number, number>();
@@ -135,4 +140,81 @@ export function deleteBudget(db: DB, categoryId: number) {
 /** All budgets with their category, for the editor. */
 export function listBudgets(db: DB) {
   return db.prepare("SELECT category_id, amount FROM budgets").all() as { category_id: number; amount: number }[];
+}
+
+/**
+ * One line of the budget for a month, as the budget screen counts it: what it covers (the category and the
+ * subcategories without a budget of their own), the split lines behind the total, subcategories that have their
+ * own budget, and the last 12 months for a trend.
+ */
+export function budgetLine(db: DB, categoryId: number, month: string) {
+  const { cats, budgets, owner } = ownership(db);
+  const target = cats.get(categoryId);
+  if (!target) throw new HttpError(404, "category not found");
+  const paths = categoryPaths(db);
+  const type: Kind = target.type === "income" ? "income" : "expense";
+  const sign = type === "expense" ? -1 : 1;
+
+  const covered = [...cats.keys()].filter((id) => owner(id).id === categoryId);
+  // Direct subcategories with their own budget: shown for navigation, not counted here.
+  const ownBudget = [...cats.values()].filter((c) => c.parent_id === categoryId && budgets.has(c.id)).map((c) => c.id);
+  const { from, to } = monthRange(month);
+  const totals = new Map(totalsByCategory(db, from, to).map((r) => [r.id, r.total]));
+  const subtreeTotal = (root: number) => {
+    let sum = 0;
+    for (const id of cats.keys()) {
+      let c = cats.get(id);
+      while (c && c.id !== root) c = c.parent_id != null ? cats.get(c.parent_id) : undefined;
+      if (c) sum += totals.get(id) ?? 0;
+    }
+    return sum;
+  };
+
+  const parts = covered
+    .map((id) => ({ category_id: id, category: paths.get(id) ?? "", actual: sign * (totals.get(id) ?? 0), own_budget: null as number | null }))
+    .filter((p) => p.actual !== 0 || p.category_id === categoryId);
+  const subBudgets = ownBudget.map((id) => ({ category_id: id, category: paths.get(id) ?? "", actual: sign * subtreeTotal(id), own_budget: budgets.get(id)! }));
+  const actual = parts.reduce((s, p) => s + p.actual, 0);
+
+  const list = covered.length ? covered.map(() => "?").join(",") : "NULL";
+  const lines = db
+    .prepare(
+      `SELECT t.id, t.date, a.name AS account_name, p.name AS payee, coalesce(s.memo, t.memo) AS memo, s.amount, s.category_id,
+              (SELECT count(*) FROM splits x WHERE x.transaction_id = t.id) AS split_count
+       FROM splits s JOIN transactions t ON t.id = s.transaction_id JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN payees p ON p.id = t.payee_id
+       WHERE s.category_id IN (${list}) AND s.transfer_account_id IS NULL AND t.date BETWEEN ? AND ?
+       ORDER BY t.date DESC, t.id DESC`,
+    )
+    .all(...covered, from, to) as { id: number; date: string; account_name: string; payee: string | null; memo: string | null; amount: number; category_id: number; split_count: number }[];
+
+  const months = [];
+  for (let k = 11; k >= 0; k--) {
+    const m = shiftMonth(month, -k);
+    const r = monthRange(m);
+    const row = db
+      .prepare(
+        `SELECT coalesce(sum(s.amount), 0) AS total FROM splits s JOIN transactions t ON t.id = s.transaction_id
+         WHERE s.category_id IN (${list}) AND s.transfer_account_id IS NULL AND t.date BETWEEN ? AND ?`,
+      )
+      .get(...covered, r.from, r.to) as { total: number };
+    months.push({ month: m, actual: sign * row.total });
+  }
+
+  const budget = budgets.get(categoryId) ?? null;
+  return {
+    month,
+    from,
+    to,
+    category_id: categoryId,
+    category: paths.get(categoryId) ?? "",
+    type,
+    budget,
+    actual,
+    remaining: budget == null ? null : budget - actual,
+    parts: parts.sort((a, b) => b.actual - a.actual),
+    sub_budgets: subBudgets.sort((a, b) => a.category.localeCompare(b.category)),
+    transactions: lines.map((l) => ({ ...l, category: paths.get(l.category_id) ?? "", amount: l.amount })),
+    months,
+  };
 }
