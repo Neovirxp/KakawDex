@@ -37,8 +37,10 @@ export interface StatementLine {
    * installment: the monthly part of a months-without-interest purchase ("3 de 12"); the purchase itself is
    *   recorded once, at full price, so these are usually skipped.
    * msi_purchase: a new months-without-interest purchase (its first installment), at its original amount.
+   * cashback: a purchase paid with the card's cashback balance, and the matching "USO DE SALDO ... CASHBACK"
+   *   credit. The pair nets to zero on the card; people often record the purchase in a separate cashback account.
    */
-  kind: "regular" | "installment" | "msi_purchase";
+  kind: "regular" | "installment" | "msi_purchase" | "cashback";
   installment: { n: number; of: number } | null;
 }
 
@@ -78,6 +80,24 @@ export async function pdfRows(data: Uint8Array): Promise<string[]> {
   }
   await doc.cleanup?.();
   return out;
+}
+
+const CASHBACK = /USO DE SALDO .*CASHBACK/i;
+
+/** Each cashback credit pays for the closest purchase of the same amount made up to a week before it. */
+function pairCashback(lines: StatementLine[]) {
+  const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 864e5;
+  for (const cb of lines) {
+    if (!CASHBACK.test(cb.description) || cb.kind !== "regular") continue;
+    const buy = lines
+      .filter((l) => l.kind === "regular" && l.amount === -cb.amount && !CASHBACK.test(l.description))
+      .map((l) => ({ l, d: days(cb.date, l.date) }))
+      .filter((c) => c.d >= 0 && c.d <= 7)
+      .sort((a, b) => a.d - b.d)[0];
+    if (!buy) continue;
+    cb.kind = "cashback";
+    buy.l.kind = "cashback";
+  }
 }
 
 export function parseStatement(rows: string[]): ParsedStatement {
@@ -123,7 +143,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
     const description = (m[7] ?? (hasDateOrMoney(rows[r - 1]) ? "" : rows[r - 1])).trim() || "—";
     const inst = description.match(/\b0*(\d{1,3}) de 0*(\d{1,3})\b/);
     // HSBC prints cashback spent on a purchase with "+", but its totals count it as a credit.
-    const credit = m[8] === "-" || /USO DE SALDO .*CASHBACK/i.test(description);
+    const credit = m[8] === "-" || CASHBACK.test(description);
     lines.push({
       date,
       posted,
@@ -133,6 +153,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
       installment: inst ? { n: Number(inst[1]), of: Number(inst[2]) } : null,
     });
   }
+  pairCashback(lines);
   if (!statementDate) throw new HttpError(422, "couldn't find the statement date (Fecha de corte) in this PDF");
   if (!lines.length) throw new HttpError(422, "couldn't find any movements in this PDF");
   // Banks differ on whether "Total cargos" counts a new months-without-interest purchase in full; accept either.
@@ -173,6 +194,8 @@ const addDays = (iso: string, n: number) => {
 export interface MatchedLine extends StatementLine {
   payee: string;
   match: { id: number; date: string; payee: string | null; status: string } | null;
+  /** For an unmatched cashback purchase: the same purchase already recorded in another account, if any. */
+  elsewhere: { id: number; account: string; date: string; payee: string | null } | null;
 }
 
 /**
@@ -193,7 +216,7 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
   const dist = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
   // Exact-date pairs first, so a near-duplicate amount a few days off doesn't steal another line's transaction.
   const order = parsed.lines.map((l, i) => i);
-  const result: MatchedLine[] = parsed.lines.map((l) => ({ ...l, payee: cleanDescription(l.description), match: null }));
+  const result: MatchedLine[] = parsed.lines.map((l) => ({ ...l, payee: cleanDescription(l.description), match: null, elsewhere: null }));
   for (const pass of [0, 1, 3, 8]) {
     for (const i of order) {
       const line = result[i];
@@ -209,6 +232,23 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
         used.add(best.t.id);
         line.match = { id: best.t.id, date: best.t.date, payee: best.t.payee, status: best.t.status };
       }
+    }
+  }
+  const other = db.prepare(
+    `SELECT t.id, t.date, a.name AS account, p.name AS payee FROM transactions t
+     JOIN accounts a ON a.id = t.account_id LEFT JOIN payees p ON p.id = t.payee_id
+     WHERE t.account_id <> ? AND t.amount = ? AND t.date BETWEEN ? AND ? ORDER BY abs(julianday(t.date) - julianday(?)), t.id`,
+  );
+  const usedElsewhere = new Set<number>();
+  for (const line of result) {
+    if (line.match || line.kind !== "cashback" || line.amount >= 0) continue;
+    const hits = other.all(accountId, line.amount, addDays(line.date, -5), addDays(line.posted, 8), line.date) as {
+      id: number; date: string; account: string; payee: string | null;
+    }[];
+    const hit = hits.find((h) => !usedElsewhere.has(h.id));
+    if (hit) {
+      usedElsewhere.add(hit.id);
+      line.elsewhere = hit;
     }
   }
   return { ...parsed, lines: result };

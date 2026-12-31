@@ -253,6 +253,10 @@ const en = {
   statementMissingHint: "Ticked ones are added as cleared, without a category; you can categorize them later.",
   statementInstallments: (n: number) => `Monthly installments (${n})`,
   statementInstallmentsHint: "A purchase at months without interest is usually recorded once, at full price, so these are left out.",
+  statementCashback: (n: number) => `Paid with cashback (${n})`,
+  statementCashbackHint:
+    "Each purchase comes with the cashback that paid for it, so together they add nothing to this card. They're left out; tick both if you track the purchase here.",
+  statementElsewhere: (account: string, date: string) => `Recorded in ${account} · ${date}`,
   statementMsiPurchase: (months: number) => `Purchase at ${months} months, full price`,
   statementAlreadyReconciled: "already reconciled",
   statementOlder: (n: number, date: string) => `Also mark the ${n} earlier transactions (before ${date})`,
@@ -516,6 +520,10 @@ const es: Dict = {
   statementMissingHint: "Los palomeados se agregan como marcados y sin categoría; puedes categorizarlos después.",
   statementInstallments: (n: number) => `Mensualidades a meses (${n})`,
   statementInstallmentsHint: "Una compra a meses sin intereses normalmente se registra una vez por el monto completo, por eso estas no se agregan.",
+  statementCashback: (n: number) => `Pagados con cashback (${n})`,
+  statementCashbackHint:
+    "Cada compra viene con el cashback que la pagó, así que juntos no cambian el saldo de esta tarjeta. No se agregan; palomea ambos si registras la compra aquí.",
+  statementElsewhere: (account: string, date: string) => `Registrado en ${account} · ${date}`,
   statementMsiPurchase: (months: number) => `Compra a ${months} meses, monto completo`,
   statementAlreadyReconciled: "ya conciliado",
   statementOlder: (n: number, date: string) => `Marcar también los ${n} movimientos anteriores (antes del ${date})`,

@@ -132,6 +132,27 @@ describe("POST /accounts/:id/statement", () => {
     expect((db.prepare("SELECT count(*) AS n FROM transactions WHERE status != 'uncleared'").get() as any).n).toBe(0);
   });
 
+  it("pairs a purchase with the cashback that paid for it and finds it in the cashback account", async () => {
+    const wallet = (await call("POST", "/accounts", { name: "Card Cash", kind: "bank" })).body.id;
+    const recorded = (await call("POST", "/transactions", { account_id: wallet, date: "2026-06-20", payee: "Tacos", splits: [{ amount: -4200 }] })).body.id;
+    const m = matchStatement(db, card, parseStatement([
+      "Fecha de corte: 10-Jul-2026",
+      "20-Jun-2026 22-Jun-2026 TACOS EL PASTOR + $42.00",
+      "22-Jun-2026 22-Jun-2026 USO DE SALDO HSBC CASHBACK + $42.00",
+      "23-Jun-2026 23-Jun-2026 OTHER TACOS + $42.00", // after the cashback: paid with the card
+      "01-Jun-2026 02-Jun-2026 OLD PLACE + $99.00", // more than a week before its cashback
+      "15-Jun-2026 15-Jun-2026 USO DE SALDO HSBC CASHBACK + $99.00",
+    ]));
+    expect(m.lines.map((l) => [l.payee, l.amount, l.kind, l.elsewhere?.id ?? null])).toEqual([
+      ["TACOS EL PASTOR", -4200, "cashback", recorded],
+      ["USO DE SALDO HSBC CASHBACK", 4200, "cashback", null],
+      ["OTHER TACOS", -4200, "regular", null],
+      ["OLD PLACE", -9900, "regular", null],
+      ["USO DE SALDO HSBC CASHBACK", 9900, "regular", null],
+    ]);
+    expect(m.lines[0].elsewhere).toMatchObject({ account: "Card Cash", date: "2026-06-20", payee: "Tacos" });
+  });
+
   it("gives an exact-date pair priority over an earlier line that is merely close", async () => {
     const tx = async (date: string) =>
       (await call("POST", "/transactions", { account_id: card, date, payee: "X", splits: [{ amount: -500 }] })).body.id as number;

@@ -14,9 +14,10 @@ export interface StatementLine {
   description: string;
   payee: string;
   amount: number;
-  kind: "regular" | "installment" | "msi_purchase";
+  kind: "regular" | "installment" | "msi_purchase" | "cashback";
   installment: { n: number; of: number } | null;
   match: { id: number; date: string; payee: string | null; status: string } | null;
+  elsewhere: { id: number; account: string; date: string; payee: string | null } | null;
 }
 export interface ParsedStatement {
   statement_date: string;
@@ -56,8 +57,10 @@ export function StatementReview({
   const { api, invalidate } = useApp();
   const indexed = parsed.lines.map((l, i) => ({ ...l, i }));
   const found = indexed.filter((l) => l.match);
-  const missing = indexed.filter((l) => !l.match && l.kind !== "installment");
+  const missing = indexed.filter((l) => !l.match && (l.kind === "regular" || l.kind === "msi_purchase"));
   const installments = indexed.filter((l) => !l.match && l.kind === "installment");
+  // Paid with the card's cashback: the pair nets to zero here, and the purchase usually lives in another account.
+  const cashback = indexed.filter((l) => !l.match && l.kind === "cashback");
   const [add, setAdd] = useState<Set<number>>(() => new Set(missing.map((l) => l.i)));
   const [busy, setBusy] = useState(false);
   // First reconciliation ever: everything before the statement period was settled by earlier statements.
@@ -117,6 +120,8 @@ export function StatementReview({
     const checked = add.has(l.i);
     const sub = l.match
       ? `${l.match.date} · ${l.match.payee ?? "—"}${l.match.status === "reconciled" ? ` · ${t.statementAlreadyReconciled}` : ""}`
+      : l.elsewhere
+        ? t.statementElsewhere(l.elsewhere.account, l.elsewhere.date)
       : l.kind === "msi_purchase" && l.installment
         ? t.statementMsiPurchase(l.installment.of)
         : l.kind === "installment" && l.installment
@@ -200,6 +205,13 @@ export function StatementReview({
             <SectionTitle>{t.statementInstallments(installments.length)}</SectionTitle>
             <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 4 }}>{t.statementInstallmentsHint}</Text>
             {installments.map((l) => line(l, { checkable: true }))}
+          </>
+        ) : null}
+        {cashback.length ? (
+          <>
+            <SectionTitle>{t.statementCashback(cashback.length)}</SectionTitle>
+            <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 4 }}>{t.statementCashbackHint}</Text>
+            {cashback.map((l) => line(l, { checkable: true }))}
           </>
         ) : null}
         {found.length ? (
