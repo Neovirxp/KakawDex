@@ -98,8 +98,9 @@ export function StatementReview({
           body: {
             account_id: accountId,
             date: l.date,
-            payee: l.payee,
-            memo: l.kind === "msi_purchase" && l.installment ? t.statementMsiPurchase(l.installment.of) : null,
+            // The bank's description is rarely the payee you'd pick; keep it as the memo and leave the payee to you.
+            payee: null,
+            memo: l.kind === "msi_purchase" && l.installment ? `${l.payee} · ${t.statementMsiPurchase(l.installment.of)}` : l.payee,
             status: "cleared",
             // The same statement imported twice adds nothing new.
             client_id: `stmt:${accountId}:${parsed.statement_date}:${l.i}`,
