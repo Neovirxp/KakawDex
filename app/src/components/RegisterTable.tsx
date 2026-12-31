@@ -7,7 +7,7 @@ import type { RegisterRow } from "../lib/types";
 import { STATUS_MARK } from "./shared";
 
 /** Column widths for the desktop register, after Quicken's: fixed money columns, flexible text ones. */
-const COLS = {
+export const COLS = {
   status: { width: 30 },
   date: { width: 96 },
   num: { width: 56 },
@@ -19,7 +19,7 @@ const COLS = {
   balance: { width: 130 },
 } as const;
 
-const cell: TextStyle = { fontSize: 13, paddingHorizontal: 8, fontVariant: ["tabular-nums"] };
+export const cell: TextStyle = { fontSize: 13, paddingHorizontal: 8, fontVariant: ["tabular-nums"] };
 
 export function RegisterHeader({ sort, onSort, showBalance }: { sort: TransactionSort; onSort: (s: TransactionSort) => void; showBalance: boolean }) {
   const theme = useTheme();

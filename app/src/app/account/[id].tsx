@@ -1,6 +1,7 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { RegisterEditRow } from "../../components/RegisterEditRow";
 import { RegisterHeader, RegisterTableRow } from "../../components/RegisterTable";
 import { FabButton, STATUS_MARK } from "../../components/shared";
 import { SortBar, type TransactionSort } from "../../components/SortBar";
@@ -9,7 +10,7 @@ import { useDesktop } from "../../lib/desktop";
 import { useApp, useFetch } from "../../lib/app-context";
 import { qs } from "../../lib/api";
 import { t } from "../../lib/i18n";
-import type { Account, RegisterRow, Status } from "../../lib/types";
+import type { Account, Category, RegisterRow, Status, Transaction } from "../../lib/types";
 import { useTheme } from "../../lib/theme";
 
 const NEXT_STATUS: Record<Status, Status> = { uncleared: "cleared", cleared: "uncleared", reconciled: "reconciled" };
@@ -22,6 +23,9 @@ export default function Register() {
   const { api, dataVersion, invalidate, queue } = useApp();
   const { data: accountsData } = useFetch<{ accounts: Account[] }>("/accounts");
   const account = accountsData?.accounts.find((a) => a.id === accountId);
+  const { data: categoriesData } = useFetch<{ categories: Category[] }>(desktop ? "/categories" : null);
+  // Desktop edits in place, like Quicken: the row being edited (with its splits), or the blank "new" row.
+  const [editing, setEditing] = useState<{ tx: Transaction } | { tx: null; n: number } | null>(null);
 
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -92,6 +96,31 @@ export default function Register() {
   }
 
   const openTx = (row: RegisterRow) => router.push({ pathname: "/transaction/edit", params: { id: String(row.id) } });
+  async function editInline(row: RegisterRow) {
+    if (row.is_investment) return openTx(row);
+    try {
+      setEditing({ tx: await api<Transaction>(`/transactions/${row.id}`) });
+    } catch {
+      openTx(row);
+    }
+  }
+  const editNew = () => setEditing((e) => ({ tx: null, n: (e && !e.tx ? e.n : 0) + 1 }));
+  const inlineEditor = (tx: Transaction | null, key: string) => (
+    <RegisterEditRow
+      key={key}
+      accountId={accountId}
+      tx={tx}
+      categories={categoriesData?.categories ?? []}
+      accounts={accountsData?.accounts ?? []}
+      // After adding one, the blank row is ready for the next, as in Quicken.
+      onDone={(saved) => (saved && !tx ? editNew() : setEditing(null))}
+      onMore={() => {
+        setEditing(null);
+        if (tx) router.push({ pathname: "/transaction/edit", params: { id: String(tx.id) } });
+        else newTx();
+      }}
+    />
+  );
   const reconcile = () => router.push({ pathname: "/account/reconcile", params: { id: String(accountId), name: account?.name ?? name ?? "" } });
   const newTx = () => router.push({ pathname: "/transaction/edit", params: { account_id: String(accountId) } });
   const showBalance = sort.startsWith("date");
@@ -128,7 +157,7 @@ export default function Register() {
           />
           <View style={{ flex: 1 }} />
           <Button title={t.reconcile} kind="secondary" onPress={reconcile} style={{ paddingHorizontal: 18, height: 38 }} />
-          <Button title={`+ ${t.newTransaction}`} onPress={newTx} style={{ paddingHorizontal: 18, height: 38 }} />
+          <Button title={`+ ${t.newTransaction}`} onPress={editNew} style={{ paddingHorizontal: 18, height: 38 }} />
         </View>
       ) : null}
       {desktop ? <RegisterHeader sort={sort} onSort={setSort} showBalance={showBalance} /> : null}
@@ -162,8 +191,28 @@ export default function Register() {
         refreshControl={<RefreshControl refreshing={loading && rows.length > 0 && refreshNonce > 0} onRefresh={reload} tintColor={theme.brand} />}
         onEndReachedThreshold={0.5}
         onEndReached={loadMore}
+        extraData={editing}
         ListHeaderComponent={
-          pending.length ? (
+          desktop ? (
+            editing && !editing.tx ? (
+              inlineEditor(null, `new-${editing.n}`)
+            ) : (
+              <Pressable
+                onPress={editNew}
+                accessibilityRole="button"
+                style={({ hovered }: { hovered?: boolean }) => ({
+                  minHeight: 32,
+                  justifyContent: "center",
+                  paddingLeft: 38,
+                  backgroundColor: hovered ? theme.chip : theme.card,
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: theme.border,
+                })}
+              >
+                <Text style={{ color: theme.muted, fontSize: 13 }}>+ {t.newTransactionRow}</Text>
+              </Pressable>
+            )
+          ) : pending.length ? (
             <View>
               {pending.map((p) => (
                 <View key={p.client_id} style={{ flexDirection: "row", paddingHorizontal: 16, paddingVertical: 12, backgroundColor: theme.chip }}>
@@ -185,7 +234,11 @@ export default function Register() {
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ margin: 16 }} color={theme.brand} /> : <View style={{ height: 100 }} />}
         renderItem={({ item, index }) =>
           desktop ? (
-            <RegisterTableRow row={item} index={index} showBalance={showBalance} onOpen={() => openTx(item)} onToggleStatus={() => toggleCleared(item)} />
+            editing?.tx?.id === item.id ? (
+              inlineEditor(editing.tx, `edit-${item.id}`)
+            ) : (
+              <RegisterTableRow row={item} index={index} showBalance={showBalance} onOpen={() => editInline(item)} onToggleStatus={() => toggleCleared(item)} />
+            )
           ) : (
           <Pressable
             onPress={() => openTx(item)}
