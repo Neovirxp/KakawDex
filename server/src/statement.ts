@@ -1,0 +1,215 @@
+import type { DB } from "./db.js";
+import { HttpError, requireAccount } from "./ledger.js";
+
+/**
+ * Credit card statements in Mexico follow a regulated layout (CONDUSEF): a "Fecha de corte", a
+ * "Saldo deudor total", and a movements table whose rows read
+ *   <operation date> <posting date> <description> <+|-> $<amount>
+ * with "+" for charges and "-" for payments. Banks that use it (Citibanamex, HSBC, ...) all parse the same way.
+ */
+
+const MONTHS: Record<string, number> = {
+  ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6,
+  jul: 7, ago: 8, aug: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, dec: 12,
+};
+const DATE = String.raw`(\d{1,2})[-/ ]([A-Za-z]{3})[-/ ](\d{4})`;
+const MONEY = String.raw`\$\s?([\d,]+\.\d{2})`;
+const ROW = new RegExp(String.raw`^${DATE}\s+${DATE}(?:\s+(.+?))?\s+([+-])\s*${MONEY}$`);
+/** Months-without-interest table: date, description, original amount, pending, payment due, "NN de NN". */
+const MSI_ROW = new RegExp(String.raw`^${DATE}\s+(.+?)\s+${MONEY}\s+${MONEY}\s+${MONEY}\s+0*(\d{1,3}) de 0*(\d{1,3})\b`);
+
+function isoDate(day: string, mon: string, year: string): string | null {
+  const m = MONTHS[mon.toLowerCase()];
+  const d = Number(day);
+  if (!m || d < 1 || d > 31) return null;
+  return `${year}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+const cents = (s: string) => Math.round(Number(s.replace(/,/g, "")) * 100);
+
+export interface StatementLine {
+  date: string; // operation date
+  posted: string;
+  description: string;
+  /** Signed as the account sees it: charges negative, payments positive. */
+  amount: number;
+  /**
+   * regular: an ordinary charge or payment.
+   * installment: the monthly part of a months-without-interest purchase ("3 de 12"); the purchase itself is
+   *   recorded once, at full price, so these are usually skipped.
+   * msi_purchase: a new months-without-interest purchase (its first installment), at its original amount.
+   */
+  kind: "regular" | "installment" | "msi_purchase";
+  installment: { n: number; of: number } | null;
+}
+
+export interface ParsedStatement {
+  statement_date: string;
+  period_start: string | null;
+  /** Ledger sign: what is owed comes out negative. */
+  ending_balance: number | null;
+  lines: StatementLine[];
+  /** The statement's own "Total cargos" / "Total abonos", and whether the parsed lines add up to them. */
+  totals: { charges: number | null; credits: number | null; matches: boolean | null };
+}
+
+/** Text rows of a PDF, top to bottom, each row's pieces left to right joined by a space. */
+export async function pdfRows(data: Uint8Array): Promise<string[]> {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  let doc;
+  try {
+    doc = await getDocument({ data, verbosity: 0 }).promise;
+  } catch {
+    throw new HttpError(400, "not a readable PDF");
+  }
+  const out: string[] = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const content = await (await doc.getPage(p)).getTextContent();
+    const rows: { y: number; items: { x: number; s: string }[] }[] = [];
+    for (const it of content.items as { str?: string; transform: number[] }[]) {
+      const s = it.str?.trim();
+      if (!s) continue;
+      const [x, y] = [it.transform[4], it.transform[5]];
+      let row = rows.find((r) => Math.abs(r.y - y) <= 2);
+      if (!row) rows.push((row = { y, items: [] }));
+      row.items.push({ x, s });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const r of rows) out.push(r.items.sort((a, b) => a.x - b.x).map((i) => i.s).join(" ").replace(/\s+/g, " "));
+  }
+  await doc.cleanup?.();
+  return out;
+}
+
+export function parseStatement(rows: string[]): ParsedStatement {
+  let statementDate: string | null = null;
+  let periodStart: string | null = null;
+  let owed: number | null = null;
+  let charges: number | null = null;
+  let credits: number | null = null;
+  const lines: StatementLine[] = [];
+  const hasDateOrMoney = (r: string | undefined) => !r || new RegExp(DATE).test(r) || new RegExp(MONEY).test(r);
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    if (!statementDate) {
+      const m = row.match(new RegExp(String.raw`Fecha de corte:?\s+${DATE}`, "i"));
+      if (m) statementDate = isoDate(m[1], m[2], m[3]);
+    }
+    if (!periodStart) {
+      const m = row.match(new RegExp(String.raw`Periodo:?\s+${DATE}\s+al\s+${DATE}`, "i"));
+      if (m) periodStart = isoDate(m[1], m[2], m[3]);
+    }
+    if (owed == null && /Saldo deudor total/i.test(row)) {
+      const all = [...row.matchAll(new RegExp(MONEY, "g"))];
+      if (all.length) owed = cents(all[all.length - 1][1]);
+    }
+    const tc = row.match(new RegExp(String.raw`Total cargos\s*\+?\s*${MONEY}`, "i"));
+    if (tc) charges = (charges ?? 0) + cents(tc[1]);
+    const ta = row.match(new RegExp(String.raw`Total abonos\s*-?\s*${MONEY}`, "i"));
+    if (ta) credits = (credits ?? 0) + cents(ta[1]);
+    const msi = row.match(MSI_ROW);
+    if (msi) {
+      const date = isoDate(msi[1], msi[2], msi[3]);
+      if (date && Number(msi[8]) === 1) {
+        lines.push({ date, posted: date, description: msi[4].trim(), amount: -cents(msi[5]), kind: "msi_purchase", installment: { n: 1, of: Number(msi[9]) } });
+      }
+      continue;
+    }
+    const m = row.match(ROW);
+    if (!m) continue;
+    const date = isoDate(m[1], m[2], m[3]);
+    const posted = isoDate(m[4], m[5], m[6]);
+    if (!date || !posted) continue;
+    // A long description (e.g. a foreign currency purchase) can sit on the row above, by itself.
+    const description = (m[7] ?? (hasDateOrMoney(rows[r - 1]) ? "" : rows[r - 1])).trim() || "—";
+    const inst = description.match(/\b0*(\d{1,3}) de 0*(\d{1,3})\b/);
+    // HSBC prints cashback spent on a purchase with "+", but its totals count it as a credit.
+    const credit = m[8] === "-" || /USO DE SALDO .*CASHBACK/i.test(description);
+    lines.push({
+      date,
+      posted,
+      description,
+      amount: (credit ? 1 : -1) * cents(m[9]),
+      kind: inst ? "installment" : "regular",
+      installment: inst ? { n: Number(inst[1]), of: Number(inst[2]) } : null,
+    });
+  }
+  if (!statementDate) throw new HttpError(422, "couldn't find the statement date (Fecha de corte) in this PDF");
+  if (!lines.length) throw new HttpError(422, "couldn't find any movements in this PDF");
+  // Banks differ on whether "Total cargos" counts a new months-without-interest purchase in full; accept either.
+  const printed = lines.filter((l) => l.kind !== "msi_purchase");
+  const chargesOf = (ls: StatementLine[]) => -ls.reduce((t, l) => t + Math.min(l.amount, 0), 0);
+  const sumCredits = lines.reduce((t, l) => t + Math.max(l.amount, 0), 0);
+  const matches =
+    charges == null && credits == null
+      ? null
+      : (charges == null || charges === chargesOf(printed) || charges === chargesOf(lines)) && (credits == null || credits === sumCredits);
+  return {
+    statement_date: statementDate,
+    period_start: periodStart,
+    ending_balance: owed == null ? null : -owed,
+    lines,
+    totals: { charges, credits, matches },
+  };
+}
+
+/** Bank descriptions carry tax ids (RFC) and city codes; keep the readable part. */
+export function cleanDescription(s: string): string {
+  return (
+    s
+      .replace(/\b[A-ZÑ&]{3,4}\s?\d{6}[A-Z0-9]{3}(MX)?\b/g, "")
+      .replace(/\b0*\d{1,3} de 0*\d{1,3}\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\s+(PUE|MEX|DIF|CIU|GUA|NAT|SN|CR)$/, "") || s.trim()
+  );
+}
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+export interface MatchedLine extends StatementLine {
+  payee: string;
+  match: { id: number; date: string; payee: string | null; status: string } | null;
+}
+
+/**
+ * Pairs each statement line with a transaction already in the account: same amount, dated from a few days
+ * before the operation to a week after it (people record either date), closest date first, each used once.
+ */
+export function matchStatement(db: DB, accountId: number, parsed: ParsedStatement) {
+  requireAccount(db, accountId);
+  const from = addDays(parsed.lines.reduce((a, l) => (l.date < a ? l.date : a), parsed.lines[0].date), -5);
+  const to = addDays(parsed.lines.reduce((a, l) => (l.posted > a ? l.posted : a), parsed.lines[0].posted), 8);
+  const pool = db
+    .prepare(
+      `SELECT t.id, t.date, t.amount, t.status, p.name AS payee FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id
+       WHERE t.account_id = ? AND t.date BETWEEN ? AND ?`,
+    )
+    .all(accountId, from, to) as { id: number; date: string; amount: number; status: string; payee: string | null }[];
+  const used = new Set<number>();
+  const dist = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  // Exact-date pairs first, so a near-duplicate amount a few days off doesn't steal another line's transaction.
+  const order = parsed.lines.map((l, i) => i);
+  const result: MatchedLine[] = parsed.lines.map((l) => ({ ...l, payee: cleanDescription(l.description), match: null }));
+  for (const pass of [0, 1, 3, 8]) {
+    for (const i of order) {
+      const line = result[i];
+      if (line.match) continue;
+      const lo = addDays(line.date, -5);
+      const hi = addDays(line.posted, 8);
+      const best = pool
+        .filter((t) => !used.has(t.id) && t.amount === line.amount && t.date >= lo && t.date <= hi)
+        .map((t) => ({ t, d: Math.min(dist(t.date, line.date), dist(t.date, line.posted)) }))
+        .filter((c) => c.d <= pass)
+        .sort((a, b) => a.d - b.d || a.t.id - b.t.id)[0];
+      if (best) {
+        used.add(best.t.id);
+        line.match = { id: best.t.id, date: best.t.date, payee: best.t.payee, status: best.t.status };
+      }
+    }
+  }
+  return { ...parsed, lines: result };
+}

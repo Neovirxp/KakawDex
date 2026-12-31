@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from "react-native";
 import { toIso, DateField } from "../../components/DateField";
+import { pickStatementPdf, StatementReview, type ParsedStatement } from "../../components/StatementReview";
 import { Button, Card, ErrorBox, Field, Money, Segmented } from "../../components/ui";
 import { useApp, useFetch } from "../../lib/app-context";
 import { confirm, notify } from "../../lib/confirm";
@@ -40,26 +41,75 @@ export default function Reconcile() {
   const { data: accountsData } = useFetch<{ accounts: Account[] }>("/accounts");
   const account = accountsData?.accounts.find((a) => a.id === accountId);
   const [statement, setStatement] = useState<Statement | null>(null);
+  const [draft, setDraft] = useState<{ date: string; balance: number | null } | null>(null);
+  const [review, setReview] = useState<ParsedStatement | null>(null);
   const title = `${t.reconcile}: ${account?.name ?? name ?? ""}`;
+  const flip = owes(account);
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title }} />
       {statement ? (
-        <Match accountId={accountId} statement={statement} onChangeStatement={() => setStatement(null)} />
+        <Match
+          accountId={accountId}
+          statement={statement}
+          onChangeStatement={() => {
+            setDraft(statement);
+            setStatement(null);
+          }}
+        />
+      ) : review ? (
+        <StatementReview
+          accountId={accountId}
+          flip={flip}
+          parsed={review}
+          onCancel={() => setReview(null)}
+          onApplied={() => {
+            setReview(null);
+            if (review.ending_balance != null) setStatement({ date: review.statement_date, balance: review.ending_balance });
+            else setDraft({ date: review.statement_date, balance: null });
+          }}
+        />
       ) : (
-        <Setup accountId={accountId} account={account} onStart={setStatement} />
+        <Setup key={JSON.stringify(draft)} accountId={accountId} account={account} initial={draft} onStart={setStatement} onImported={setReview} />
       )}
     </View>
   );
 }
 
-function Setup({ accountId, account, onStart }: { accountId: number; account?: Account; onStart: (s: Statement) => void }) {
+function Setup({
+  accountId,
+  account,
+  initial,
+  onStart,
+  onImported,
+}: {
+  accountId: number;
+  account?: Account;
+  initial: { date: string; balance: number | null } | null;
+  onStart: (s: Statement) => void;
+  onImported: (p: ParsedStatement) => void;
+}) {
   const theme = useTheme();
+  const { api } = useApp();
   const { data, error, reload } = useFetch<State>(`/accounts/${accountId}/reconcile`);
-  const [date, setDate] = useState(() => toIso(new Date()));
-  const [text, setText] = useState("");
-  const [touched, setTouched] = useState(false);
   const flip = owes(account);
+  const [date, setDate] = useState(() => initial?.date ?? toIso(new Date()));
+  const [text, setText] = useState(() => (initial?.balance != null ? formatCents(flip ? -initial.balance : initial.balance).replace("−", "-") : ""));
+  const [touched, setTouched] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  async function importPdf() {
+    setImporting(true);
+    try {
+      const file = await pickStatementPdf();
+      if (!file) return;
+      onImported(await api<ParsedStatement>(`/accounts/${accountId}/statement`, { method: "POST", raw: { data: file, type: "application/pdf" }, timeoutMs: 60_000 }));
+    } catch (e) {
+      notify(t.statementFailed, (e as Error).message);
+    } finally {
+      setImporting(false);
+    }
+  }
   const cents = parseAmount(text);
   const negative = text.trim().startsWith("-") || text.trim().startsWith("−");
   const balance = cents == null ? null : (flip ? -cents : cents) * (negative ? -1 : 1);
@@ -76,6 +126,8 @@ function Setup({ accountId, account, onStart }: { accountId: number; account?: A
           {data.last ? t.reconcileLast(data.last.statement_date, formatCents(shown(data.last.ending_balance))) : t.reconcileNever}
         </Text>
       </Card>
+      <Button title={t.statementImport} kind="secondary" loading={importing} onPress={importPdf} style={{ marginBottom: 6 }} />
+      <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 18, textAlign: "center" }}>{t.statementImportHint}</Text>
       <DateField label={t.reconcileStatementDate} value={date} onChange={setDate} />
       <Field
         label={flip ? t.reconcileEndingOwed : t.reconcileEndingBalance}

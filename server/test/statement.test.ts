@@ -1,0 +1,154 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { openDb } from "../src/db.js";
+import { cleanDescription, matchStatement, parseStatement } from "../src/statement.js";
+
+const TOKEN = "test-token-0123456789abcdef";
+
+/** A one-page PDF that places each piece of text at (x, y), like a bank statement's columns. */
+function makePdf(pieces: [number, number, string][]): Buffer {
+  const esc = (s: string) => s.replace(/[\\()]/g, (c) => "\\" + c);
+  const stream = pieces.map(([x, y, s]) => `BT /F1 8 Tf ${x} ${y} Td (${esc(s)}) Tj ET`).join("\n");
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(Buffer.byteLength(out));
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(out, "latin1");
+}
+
+const row = (y: number, op: string, posted: string, desc: string, sign: string, amount: string): [number, number, string][] => [
+  [30, y, op],
+  [90, y, posted],
+  [150, y, desc],
+  [480, y, sign],
+  [500, y, amount],
+];
+
+let call: (m: string, u: string, p?: unknown, type?: string) => Promise<{ status: number; body: any }>;
+let db: ReturnType<typeof openDb>;
+let card: number;
+
+beforeEach(async () => {
+  db = openDb(":memory:");
+  const app = buildApp(db, { token: TOKEN, corsOrigins: [] });
+  call = async (method, url, payload, type) => {
+    const r = await app.inject({
+      method: method as any,
+      url,
+      payload: payload as any,
+      headers: { authorization: `Bearer ${TOKEN}`, ...(type ? { "content-type": type } : {}) },
+    });
+    return { status: r.statusCode, body: r.body ? r.json() : null };
+  };
+  card = (await call("POST", "/accounts", { name: "Card", kind: "credit" })).body.id;
+});
+
+describe("statement parsing", () => {
+  it("reads date, balance owed, totals and each kind of line", () => {
+    const p = parseStatement([
+      "b) Fecha de corte: 10-Jul-2026",
+      "a) Periodo: 11-Jun-2026 al 10-Jul-2026",
+      "c)Saldo deudor total: 11 $10,002.10",
+      "16-Jun-2026 17-Jun-2026 PAGOS INTERBANCARIOS - $1,220.98",
+      "13-Jun-2026 15-Jun-2026 ABCD800101XY1 MI SUSHI PUE + $399.30",
+      "PAYPAL *PLAYSTATION 5550001111 CA",
+      "01-Jun-2026 02-Jun-2026 + $1,640.82",
+      "22-Jun-2026 22-Jun-2026 USO DE SALDO HSBC CASHBACK + $42.00",
+      "10-oct-2026 12-oct-2026 MERCADO PAGO 012 de 012 + $2,347.17",
+      "09-Mar-2026 MERCADO PAGO CIUDAD DE MEX $1,590.94 $1,590.94 $530.31 01 de 03 0.00%",
+      "12-sep-2026 MERCADO PAGO MPG 0101019A1 $28,165.60 $2,347.17 $2,347.13 11 de 12 NA",
+      "Total cargos + $5,978.23",
+      "Total abonos - $1,262.98",
+    ]);
+    expect(p.statement_date).toBe("2026-07-10");
+    expect(p.period_start).toBe("2026-06-11");
+    expect(p.ending_balance).toBe(-1000210);
+    expect(p.lines.map((l) => [l.date, l.amount, l.kind])).toEqual([
+      ["2026-06-16", 122098, "regular"],
+      ["2026-06-13", -39930, "regular"],
+      ["2026-06-01", -164082, "regular"],
+      ["2026-06-22", 4200, "regular"], // cashback is a credit despite its "+"
+      ["2026-10-10", -234717, "installment"],
+      ["2026-03-09", -159094, "msi_purchase"], // first installment: the purchase at full price; "11 de 12" is skipped
+    ]);
+    expect(p.lines[2].description).toBe("PAYPAL *PLAYSTATION 5550001111 CA");
+    expect(p.totals).toEqual({ charges: 597823, credits: 126298, matches: true });
+    expect(parseStatement(["Fecha de corte: 10-Jul-2026", "16-Jun-2026 17-Jun-2026 X + $1.00", "Total cargos + $2.00"]).totals.matches).toBe(false);
+  });
+
+  it("cleans tax ids and city codes out of descriptions", () => {
+    expect(cleanDescription("ABCD800101XY1 MI SUSHI PUE")).toBe("MI SUSHI");
+    expect(cleanDescription("ALLIANZ MEXICO CR XYZ010101AB1MX")).toBe("ALLIANZ MEXICO");
+    expect(cleanDescription("MPG 0101019A1 MERPAGO*MELIMAS CIU")).toBe("MERPAGO*MELIMAS");
+  });
+
+  it("refuses what isn't a statement", () => {
+    expect(() => parseStatement(["hello"])).toThrow(/Fecha de corte/);
+    expect(() => parseStatement(["Fecha de corte: 10-Jul-2026"])).toThrow(/movements/);
+  });
+});
+
+describe("POST /accounts/:id/statement", () => {
+  it("reads a PDF and pairs lines with existing transactions, closest date first, each used once", async () => {
+    const tx = async (date: string, amount: number) =>
+      (await call("POST", "/transactions", { account_id: card, date, payee: "X", splits: [{ amount }] })).body.id as number;
+    const far = await tx("2026-06-19", -39930); // same amount, 6 days off
+    const near = await tx("2026-06-14", -39930);
+    const pay = await tx("2026-06-17", 122098);
+    await tx("2026-06-20", -50000); // not on the statement
+    const pdf = makePdf([
+      [300, 760, "Fecha de corte:"],
+      [380, 760, "10-Jul-2026"],
+      [300, 740, "Saldo deudor total:"],
+      [380, 740, "$ 10,002.10"],
+      ...row(700, "16-Jun-2026", "17-Jun-2026", "PAGOS INTERBANCARIOS", "-", "$1,220.98"),
+      ...row(690, "13-Jun-2026", "15-Jun-2026", "ABCD800101XY1 MI SUSHI", "+", "$399.30"),
+      ...row(680, "18-Jun-2026", "19-Jun-2026", "MI SUSHI", "+", "$399.30"),
+      ...row(670, "21-Jun-2026", "22-Jun-2026", "NEW PLACE", "+", "$10.00"),
+    ]);
+    const r = await call("POST", `/accounts/${card}/statement`, pdf, "application/pdf");
+    expect(r.status).toBe(200);
+    expect(r.body.statement_date).toBe("2026-07-10");
+    expect(r.body.ending_balance).toBe(-1000210);
+    expect(r.body.lines.map((l: any) => [l.payee, l.match?.id ?? null])).toEqual([
+      ["PAGOS INTERBANCARIOS", pay],
+      ["MI SUSHI", near],
+      ["MI SUSHI", far],
+      ["NEW PLACE", null],
+    ]);
+    // nothing changed
+    expect((db.prepare("SELECT count(*) AS n FROM transactions WHERE status != 'uncleared'").get() as any).n).toBe(0);
+  });
+
+  it("gives an exact-date pair priority over an earlier line that is merely close", async () => {
+    const tx = async (date: string) =>
+      (await call("POST", "/transactions", { account_id: card, date, payee: "X", splits: [{ amount: -500 }] })).body.id as number;
+    const exact = await tx("2026-06-18");
+    const other = await tx("2026-06-12");
+    const m = matchStatement(db, card, parseStatement([
+      "Fecha de corte: 10-Jul-2026",
+      "16-Jun-2026 17-Jun-2026 A + $5.00", // 1 day from `exact`, 4 from `other`
+      "18-Jun-2026 18-Jun-2026 B + $5.00", // exactly `exact`; `other` is out of its window
+    ]));
+    expect(m.lines.map((l) => l.match?.id)).toEqual([other, exact]);
+  });
+
+  it("rejects a body that isn't a statement PDF", async () => {
+    expect((await call("POST", `/accounts/${card}/statement`, Buffer.from("not a pdf"), "application/pdf")).status).toBe(400);
+    const blank = makePdf([[30, 700, "Hello"]]);
+    expect((await call("POST", `/accounts/${card}/statement`, blank, "application/pdf")).status).toBe(422);
+    expect((await call("POST", `/accounts/999/statement`, makePdf([[30, 700, "Fecha de corte: 10-Jul-2026"], ...row(690, "13-Jun-2026", "15-Jun-2026", "A", "+", "$1.00")]), "application/pdf")).status).toBe(400);
+  });
+});

@@ -47,10 +47,12 @@ export class ApiError extends Error {
 /** Thrown when the server could not be reached at all (offline, wrong address, timeout). */
 export class NetworkError extends Error {}
 
-export type Api = <T = any>(path: string, init?: { method?: string; body?: unknown; timeoutMs?: number }) => Promise<T>;
+/** `raw` sends a file as-is (e.g. a PDF) instead of a JSON body. */
+export type ApiInit = { method?: string; body?: unknown; raw?: { data: Blob; type: string }; timeoutMs?: number };
+export type Api = <T = any>(path: string, init?: ApiInit) => Promise<T>;
 
 export function createApi(config: ServerConfig): Api {
-  return async function api<T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}) {
+  return async function api<T>(path: string, init: ApiInit = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 10_000);
     let res: Response;
@@ -59,9 +61,9 @@ export function createApi(config: ServerConfig): Api {
         method: init.method ?? "GET",
         headers: {
           Authorization: `Bearer ${config.token}`,
-          ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+          ...(init.raw ? { "Content-Type": init.raw.type } : init.body !== undefined ? { "Content-Type": "application/json" } : {}),
         },
-        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        body: init.raw ? init.raw.data : init.body !== undefined ? JSON.stringify(init.body) : undefined,
         signal: controller.signal,
       });
     } catch (e: any) {

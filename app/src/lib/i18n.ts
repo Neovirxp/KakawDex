@@ -245,6 +245,20 @@ const en = {
   reconcileEmpty: "Nothing to reconcile up to this date.",
   reconcileHint: "Mark each transaction that appears on the statement. When the difference is zero, finish.",
   reconcileFailed: "Couldn't save the change",
+  statementImport: "Import statement (PDF)",
+  statementImportHint: "Reads the statement date, balance and movements, and marks what you already recorded.",
+  statementFailed: "Couldn't read the statement",
+  statementFound: (n: number) => `Already recorded (${n})`,
+  statementMissing: (n: number) => `Not in KakawDex (${n})`,
+  statementMissingHint: "Ticked ones are added as cleared, without a category; you can categorize them later.",
+  statementInstallments: (n: number) => `Monthly installments (${n})`,
+  statementInstallmentsHint: "A purchase at months without interest is usually recorded once, at full price, so these are left out.",
+  statementMsiPurchase: (months: number) => `Purchase at ${months} months, full price`,
+  statementAlreadyReconciled: "already reconciled",
+  statementOlder: (n: number, date: string) => `Also mark the ${n} earlier transactions (before ${date})`,
+  statementOlderHint: "This account has never been reconciled: what came before this statement was settled by earlier ones. Untick it to review them one by one.",
+  statementTotalsOff: "The movements read don't add up to the statement's totals; one may be missing.",
+  statementApply: (marked: number, added: number) => `Mark ${marked} and add ${added}`,
 };
 
 type Dict = typeof en;
@@ -494,6 +508,20 @@ const es: Dict = {
   reconcileEmpty: "No hay nada por conciliar hasta esta fecha.",
   reconcileHint: "Marca cada movimiento que aparece en el estado de cuenta. Cuando la diferencia sea cero, termina.",
   reconcileFailed: "No se pudo guardar el cambio",
+  statementImport: "Importar estado de cuenta (PDF)",
+  statementImportHint: "Lee la fecha de corte, el saldo y los movimientos, y marca lo que ya tienes registrado.",
+  statementFailed: "No se pudo leer el estado de cuenta",
+  statementFound: (n: number) => `Ya registrados (${n})`,
+  statementMissing: (n: number) => `No están en KakawDex (${n})`,
+  statementMissingHint: "Los palomeados se agregan como marcados y sin categoría; puedes categorizarlos después.",
+  statementInstallments: (n: number) => `Mensualidades a meses (${n})`,
+  statementInstallmentsHint: "Una compra a meses sin intereses normalmente se registra una vez por el monto completo, por eso estas no se agregan.",
+  statementMsiPurchase: (months: number) => `Compra a ${months} meses, monto completo`,
+  statementAlreadyReconciled: "ya conciliado",
+  statementOlder: (n: number, date: string) => `Marcar también los ${n} movimientos anteriores (antes del ${date})`,
+  statementOlderHint: "Esta cuenta nunca se ha conciliado: lo anterior a este estado de cuenta quedó en los anteriores. Desmárcalo si prefieres revisarlos uno por uno.",
+  statementTotalsOff: "Los movimientos leídos no suman lo que dicen los totales del estado de cuenta; puede faltar alguno.",
+  statementApply: (marked: number, added: number) => `Marcar ${marked} y agregar ${added}`,
 };
 
 export const t: Dict = getLocales()[0]?.languageCode === "es" ? es : en;

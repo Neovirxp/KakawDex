@@ -1,0 +1,239 @@
+import * as DocumentPicker from "expo-document-picker";
+import { useState } from "react";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { useApp, useFetch } from "../lib/app-context";
+import { notify } from "../lib/confirm";
+import { t } from "../lib/i18n";
+import { formatCents } from "../lib/money";
+import { useTheme } from "../lib/theme";
+import { Button, Card, Money, SectionTitle } from "./ui";
+
+export interface StatementLine {
+  date: string;
+  posted: string;
+  description: string;
+  payee: string;
+  amount: number;
+  kind: "regular" | "installment" | "msi_purchase";
+  installment: { n: number; of: number } | null;
+  match: { id: number; date: string; payee: string | null; status: string } | null;
+}
+export interface ParsedStatement {
+  statement_date: string;
+  period_start: string | null;
+  ending_balance: number | null;
+  totals: { charges: number | null; credits: number | null; matches: boolean | null };
+  lines: StatementLine[];
+}
+
+/** Lets the user choose a PDF and returns it ready to upload, or null if they cancelled. */
+export async function pickStatementPdf(): Promise<Blob | null> {
+  const res = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
+  if (res.canceled || !res.assets?.length) return null;
+  const asset = res.assets[0];
+  if (Platform.OS === "web" && asset.file) return asset.file;
+  return await (await fetch(asset.uri)).blob();
+}
+
+/**
+ * What the statement says next to what KakawDex has: lines already recorded get marked as cleared, the
+ * ones that are missing can be added (cleared, uncategorized), and monthly installments are left out by default.
+ */
+export function StatementReview({
+  accountId,
+  flip,
+  parsed,
+  onCancel,
+  onApplied,
+}: {
+  accountId: number;
+  flip: boolean;
+  parsed: ParsedStatement;
+  onCancel: () => void;
+  onApplied: () => void;
+}) {
+  const theme = useTheme();
+  const { api, invalidate } = useApp();
+  const indexed = parsed.lines.map((l, i) => ({ ...l, i }));
+  const found = indexed.filter((l) => l.match);
+  const missing = indexed.filter((l) => !l.match && l.kind !== "installment");
+  const installments = indexed.filter((l) => !l.match && l.kind === "installment");
+  const [add, setAdd] = useState<Set<number>>(() => new Set(missing.map((l) => l.i)));
+  const [busy, setBusy] = useState(false);
+  // First reconciliation ever: everything before the statement period was settled by earlier statements.
+  const { data: before } = useFetch<{ last: unknown; items: { id: number; date: string; status: string }[] }>(
+    parsed.period_start ? `/accounts/${accountId}/reconcile?through=${parsed.period_start}` : null,
+  );
+  const older =
+    before && !before.last && parsed.period_start
+      ? before.items.filter((x) => x.date < parsed.period_start! && x.status === "uncleared" && !found.some((l) => l.match!.id === x.id))
+      : [];
+  const [markOlder, setMarkOlder] = useState(true);
+  const toMark = [
+    ...found.filter((l) => l.match!.status === "uncleared").map((l) => l.match!.id),
+    ...(markOlder ? older.map((x) => x.id) : []),
+  ];
+  const shown = (c: number) => (flip ? -c : c);
+
+  const toggle = (i: number) =>
+    setAdd((s) => {
+      const n = new Set(s);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+
+  async function apply() {
+    setBusy(true);
+    try {
+      for (let k = 0; k < toMark.length; k += 5000) {
+        await api(`/accounts/${accountId}/status`, { method: "POST", body: { ids: toMark.slice(k, k + 5000), status: "cleared" }, timeoutMs: 60_000 });
+      }
+      for (const l of indexed.filter((x) => add.has(x.i))) {
+        await api("/transactions", {
+          method: "POST",
+          body: {
+            account_id: accountId,
+            date: l.date,
+            payee: l.payee,
+            memo: l.kind === "msi_purchase" && l.installment ? t.statementMsiPurchase(l.installment.of) : null,
+            status: "cleared",
+            // The same statement imported twice adds nothing new.
+            client_id: `stmt:${accountId}:${parsed.statement_date}:${l.i}`,
+            splits: [{ amount: l.amount }],
+          },
+        });
+      }
+      invalidate();
+      onApplied();
+    } catch (e) {
+      notify(t.statementFailed, (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const line = (l: (typeof indexed)[number], opts: { checkable: boolean }) => {
+    const checked = add.has(l.i);
+    const sub = l.match
+      ? `${l.match.date} · ${l.match.payee ?? "—"}${l.match.status === "reconciled" ? ` · ${t.statementAlreadyReconciled}` : ""}`
+      : l.kind === "msi_purchase" && l.installment
+        ? t.statementMsiPurchase(l.installment.of)
+        : l.kind === "installment" && l.installment
+          ? `${l.installment.n}/${l.installment.of}`
+          : l.description !== l.payee
+            ? l.description
+            : null;
+    return (
+      <Pressable
+        key={l.i}
+        disabled={!opts.checkable}
+        onPress={() => toggle(l.i)}
+        accessibilityRole={opts.checkable ? "checkbox" : undefined}
+        accessibilityState={opts.checkable ? { checked } : undefined}
+        accessibilityLabel={`${l.date} ${l.payee} ${formatCents(l.amount)}`}
+        style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: theme.border }}
+      >
+        {opts.checkable ? (
+          <Check checked={checked} />
+        ) : (
+          <Text style={{ color: theme.positive, width: 20, textAlign: "center", fontWeight: "800" }}>✓</Text>
+        )}
+        <Text style={{ color: theme.muted, fontSize: 13, width: 84, fontVariant: ["tabular-nums"] }}>{l.date}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: theme.text, fontSize: 14 }} numberOfLines={1}>
+            {l.payee}
+          </Text>
+          {sub ? (
+            <Text style={{ color: theme.muted, fontSize: 12 }} numberOfLines={1}>
+              {sub}
+            </Text>
+          ) : null}
+        </View>
+        <Money cents={l.amount} style={{ fontSize: 14, fontWeight: "600" }} />
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+        <Card style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, marginBottom: 12 }}>
+          <View style={{ flexGrow: 1 }}>
+            <Text style={{ color: theme.muted, fontSize: 12 }}>{t.reconcileStatementDate}</Text>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}>{parsed.statement_date}</Text>
+          </View>
+          {parsed.ending_balance != null ? (
+            <View style={{ flexGrow: 1 }}>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>{flip ? t.reconcileEndingOwed : t.reconcileEndingBalance}</Text>
+              <Money cents={shown(parsed.ending_balance)} colored={false} style={{ fontSize: 18, fontWeight: "800", color: theme.text }} />
+            </View>
+          ) : null}
+        </Card>
+        {parsed.totals.matches === false ? (
+          <Text style={{ color: theme.warning, fontSize: 13, marginBottom: 12 }}>⚠ {t.statementTotalsOff}</Text>
+        ) : null}
+
+        {older.length ? (
+          <Pressable
+            onPress={() => setMarkOlder((v) => !v)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: markOlder }}
+            style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", marginBottom: 12 }}
+          >
+            <Check checked={markOlder} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.text, fontSize: 14, fontWeight: "600" }}>{t.statementOlder(older.length, parsed.period_start!)}</Text>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>{t.statementOlderHint}</Text>
+            </View>
+          </Pressable>
+        ) : null}
+        {missing.length ? (
+          <>
+            <SectionTitle>{t.statementMissing(missing.length)}</SectionTitle>
+            <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 4 }}>{t.statementMissingHint}</Text>
+            {missing.map((l) => line(l, { checkable: true }))}
+          </>
+        ) : null}
+        {installments.length ? (
+          <>
+            <SectionTitle>{t.statementInstallments(installments.length)}</SectionTitle>
+            <Text style={{ color: theme.muted, fontSize: 12, marginBottom: 4 }}>{t.statementInstallmentsHint}</Text>
+            {installments.map((l) => line(l, { checkable: true }))}
+          </>
+        ) : null}
+        {found.length ? (
+          <>
+            <SectionTitle>{t.statementFound(found.length)}</SectionTitle>
+            {found.map((l) => line(l, { checkable: false }))}
+          </>
+        ) : null}
+      </ScrollView>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, padding: 12, borderTopWidth: 0.5, borderTopColor: theme.border, backgroundColor: theme.card }}>
+        <Button title={t.cancel} kind="secondary" onPress={onCancel} style={{ paddingHorizontal: 16 }} />
+        <View style={{ flex: 1 }} />
+        <Button title={t.statementApply(toMark.length, add.size)} loading={busy} onPress={apply} style={{ paddingHorizontal: 20 }} />
+      </View>
+    </View>
+  );
+}
+
+function Check({ checked }: { checked: boolean }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        width: 20,
+        height: 20,
+        borderRadius: 5,
+        borderWidth: 1.5,
+        borderColor: checked ? theme.brand : theme.muted,
+        backgroundColor: checked ? theme.brand : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {checked ? <Text style={{ color: theme.brandText, fontSize: 13, fontWeight: "800", lineHeight: 15 }}>✓</Text> : null}
+    </View>
+  );
+}

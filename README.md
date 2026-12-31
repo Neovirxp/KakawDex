@@ -99,6 +99,7 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | GET | `/budget?month=YYYY-MM` | budget vs actual for a month: spending counts toward the nearest budgeted category at or above it, the rest is listed as unbudgeted; includes a 3-month average per line |
 | GET · PUT / DELETE | `/budgets` · `/budgets/:category_id` | fixed monthly amount per category (no rollover) |
 | GET | `/accounts/:id/reconcile?through=YYYY-MM-DD` | reconciled and cleared balances, last statement, and the unreconciled transactions up to that date (plus later cleared ones) |
+| POST | `/accounts/:id/statement` | body: a credit card statement PDF (`Content-Type: application/pdf`). Returns its date, balance owed and lines, each paired with a matching transaction when there is one. Changes nothing; the PDF isn't kept |
 | POST | `/accounts/:id/status` | `{ids, status: cleared\|uncleared}`: mark many at once; reconciled ones are left alone |
 | POST | `/accounts/:id/reconcile` | `{statement_date, ending_balance, adjust}`: when the cleared balance equals the statement, turn every cleared transaction into reconciled; with `adjust: true` a "Balance Adjustment" covers the difference first. Otherwise 409 |
 
@@ -136,6 +137,12 @@ To restore: stop the server, copy the backup over `data/kakawdex.db` (remove any
 ## Reconciling
 
 Like Quicken: open an account and choose **Reconcile**. Enter the statement's ending date and balance (for credit cards, the amount owed as shown on the statement), then tick each transaction that appears on it. When the difference is zero, **Finish** turns them into reconciled (`R`). Marks are saved as you go, so you can finish later. If you can't find the difference, you can finish with a "Balance Adjustment" transaction for it.
+
+### Importing a credit card statement
+
+On the reconcile screen, **Import statement (PDF)** reads a Mexican credit card statement in the standard (CONDUSEF) layout used by Citibanamex, HSBC and others: the cut-off date, the total balance owed and every movement. Each line is paired with a transaction you already have (same amount, close date); those get marked, and the ones missing can be added as cleared transactions. Months-without-interest purchases are added once at full price, and their monthly installments are left out. On an account's first reconciliation it can also mark everything before the statement period. Then you finish reconciling as usual.
+
+Statements in other layouts (older ones, bank accounts) aren't read yet; enter the date and balance by hand.
 
 ## Desktop (web)
 

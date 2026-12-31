@@ -37,6 +37,7 @@ import { backupNow, listBackups } from "./backup.js";
 import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBudget } from "./budget.js";
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
+import { matchStatement, parseStatement, pdfRows } from "./statement.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -78,6 +79,8 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
     logger: opts.logger ? { redact: ["req.headers.authorization"] } : false,
     bodyLimit: 1024 * 1024,
   });
+
+  app.addContentTypeParser("application/pdf", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
 
   if (config.corsOrigins.length) {
     // @fastify/cors only allows GET/HEAD/POST by default; the app also edits, deletes and patches.
@@ -140,6 +143,12 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
     reconcileState(db, idParam.parse(req.params).id, reconcileQuery.parse(req.query).through),
   );
   app.post("/accounts/:id/reconcile", async (req) => finishReconcile(db, idParam.parse(req.params).id, finishInput.parse(req.body)));
+  // Reads a statement PDF and pairs its lines with the account's transactions. Changes nothing; the PDF isn't kept.
+  app.post("/accounts/:id/statement", { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const id = idParam.parse(req.params).id;
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "send the PDF as the request body (Content-Type: application/pdf)");
+    return matchStatement(db, id, parseStatement(await pdfRows(new Uint8Array(req.body))));
+  });
   app.post("/accounts/:id/status", async (req) => setStatuses(db, idParam.parse(req.params).id, bulkStatusInput.parse(req.body)));
   app.get("/categories", async () => ({ categories: listCategories(db) }));
   app.post("/categories", async (req, reply) => reply.code(201).send(createCategory(db, categoryInput.parse(req.body))));
