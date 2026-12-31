@@ -153,6 +153,29 @@ describe("POST /accounts/:id/statement", () => {
     expect(m.lines[0].elsewhere).toMatchObject({ account: "Card Cash", date: "2026-06-20", payee: "Tacos" });
   });
 
+  it("suggests a category for lines not yet in the account, from how their description was categorized before", async () => {
+    const internet = (db.prepare("SELECT id FROM categories WHERE name = 'Internet'").get() as { id: number }).id;
+    for (const date of ["2026-04-04", "2026-05-04"]) {
+      await call("POST", "/transactions", { account_id: card, date, memo: "Megacable", splits: [{ amount: -45000, category_id: internet }] });
+    }
+    const m = matchStatement(db, card, parseStatement([
+      "Fecha de corte: 10-Jul-2026",
+      "04-Jun-2026 05-Jun-2026 MEGACABLE CR MIT + $450.00",
+      "04-Jun-2026 05-Jun-2026 MEGACABLE CR MIT + $451.00",
+    ]));
+    expect(m.lines.map((l) => [l.match?.id ?? null, l.suggestion?.category_id ?? null])).toEqual([
+      [null, internet],
+      [null, internet],
+    ]);
+    await call("POST", "/transactions", { account_id: card, date: "2026-06-04", memo: "cable", splits: [{ amount: -45000 }] });
+    const again = matchStatement(db, card, parseStatement([
+      "Fecha de corte: 10-Jul-2026",
+      "04-Jun-2026 05-Jun-2026 MEGACABLE CR MIT + $450.00",
+    ]));
+    expect(again.lines[0].match).not.toBeNull();
+    expect(again.lines[0].suggestion).toBeNull();
+  });
+
   it("reads the rewards box and books it to the card's rewards account, or where its cashback purchases are", async () => {
     const rows = [
       "Fecha de corte: 10-Dic-2026",

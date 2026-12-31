@@ -45,6 +45,7 @@ function RootStack() {
         <Stack.Screen name="manage/account" options={{ ...narrow, title: t.editAccount }} />
         <Stack.Screen name="manage/categories" options={{ ...narrow, title: t.manageCategories }} />
         <Stack.Screen name="manage/category" options={{ ...narrow, title: t.editCategory }} />
+        <Stack.Screen name="uncategorized" options={{ title: t.uncatTitle }} />
         <Stack.Screen name="transaction/edit" options={{ presentation: "modal", title: t.newTransaction, ...narrow }} />
       </Stack>
       </View>

@@ -6,7 +6,7 @@ import { notify } from "../lib/confirm";
 import { t } from "../lib/i18n";
 import { formatCents } from "../lib/money";
 import { useTheme } from "../lib/theme";
-import type { Account } from "../lib/types";
+import type { Account, CategorySuggestion } from "../lib/types";
 import { AccountPicker } from "./pickers";
 import { Button, Card, Money, SectionTitle } from "./ui";
 
@@ -20,6 +20,7 @@ export interface StatementLine {
   installment: { n: number; of: number } | null;
   match: { id: number; date: string; payee: string | null; status: string } | null;
   elsewhere: { id: number; account_id: number; account: string; date: string; payee: string | null } | null;
+  suggestion: CategorySuggestion | null;
 }
 /** The statement's cashback box, and where KakawDex would book what was earned. */
 export interface StatementRewards {
@@ -107,6 +108,12 @@ export function StatementReview({
       return n;
     });
 
+  const confident = (l: StatementLine) => {
+    const g = l.suggestion;
+    if (!g || g.confidence !== "high") return {};
+    return g.transfer_account_id ? { transfer_account_id: g.transfer_account_id } : { category_id: g.category_id };
+  };
+
   async function apply() {
     setBusy(true);
     try {
@@ -125,7 +132,8 @@ export function StatementReview({
             status: "cleared",
             // The same statement imported twice adds nothing new.
             client_id: `stmt:${accountId}:${parsed.statement_date}:${l.i}`,
-            splits: [{ amount: l.amount }],
+            // Only a clear suggestion is applied; the rest wait in "Uncategorized" for a look.
+            splits: [{ amount: l.amount, ...confident(l) }],
           },
         });
       }
@@ -180,9 +188,11 @@ export function StatementReview({
         ? t.statementMsiPurchase(l.installment.of)
         : l.kind === "installment" && l.installment
           ? `${l.installment.n}/${l.installment.of}`
-          : l.description !== l.payee
-            ? l.description
-            : null;
+          : l.suggestion?.confidence === "high"
+            ? `${t.statementSuggested}: ${l.suggestion.label.split(":").join(" › ")}`
+            : l.description !== l.payee
+              ? l.description
+              : null;
     return (
       <Pressable
         key={l.i}

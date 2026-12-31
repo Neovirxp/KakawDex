@@ -94,3 +94,21 @@ export function RemindersBanner() {
     </Pressable>
   );
 }
+
+/** Banner on the home screen when transactions are waiting for a category; opens the review screen. */
+export function UncategorizedBanner() {
+  const theme = useTheme();
+  const r = useFetch<{ count: number }>("/transactions/uncategorized/count");
+  const n = r.data?.count ?? 0;
+  if (!n) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push("/uncategorized")}
+      style={({ pressed }) => ({ marginHorizontal: 12, marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: theme.chip, flexDirection: "row", alignItems: "center", opacity: pressed ? 0.6 : 1 })}
+    >
+      <Text style={{ color: theme.text, flex: 1 }}>? {t.uncatBanner(n)}</Text>
+      <Text style={{ color: theme.brand, fontSize: 18 }}>›</Text>
+    </Pressable>
+  );
+}

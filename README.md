@@ -88,6 +88,8 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | GET / PUT / DELETE | `/transactions/:id` | full transaction with splits |
 | POST | `/transactions` | create; send a `client_id` so offline retries are idempotent |
 | PATCH | `/transactions/:id/status` | uncleared / cleared / reconciled |
+| GET | `/transactions/uncategorized` | transactions with a split that has no category or transfer (reconcile adjustments excluded), each with a suggested category; `/transactions/uncategorized/count` for badges |
+| POST | `/transactions/categorize` | `{items: [{id, category_id \| transfer_account_id}]}`: categorize single-split transactions, all or nothing |
 | GET | `/reports/spending?from=&to=&type=expense\|income&level=top\|leaf` | totals by category |
 | GET | `/reports/cashflow?from=&to=` | income vs expenses per month (transfers excluded) |
 | GET | `/reports/net-worth?from=&to=&include_hidden=` | assets, liabilities and net worth at each month end |
@@ -143,6 +145,10 @@ Like Quicken: open an account and choose **Reconcile**. Enter the statement's en
 On the reconcile screen, **Import statement (PDF)** reads a Mexican credit card statement in the standard (CONDUSEF) layout used by Citibanamex, HSBC and others: the cut-off date, the total balance owed and every movement. Each line is paired with a transaction you already have (same amount, close date); those get marked, and the ones missing can be added as cleared transactions, with the bank's description as the memo. Months-without-interest purchases are added once at full price, and their monthly installments are left out. A purchase paid with the card's cashback comes paired with the cashback credit; the pair nets to zero on the card, so it's left out too, and if the purchase is already recorded in another account (a separate cashback account, say) the review says where. When the statement has a cashback box (earned / expired / balance), the review offers to add what was earned as a deposit in the account where the card's cashback is tracked; it suggests the account those cashback purchases are recorded in and remembers the choice (`rewards_account_id` on the card). On an account's first reconciliation it can also mark everything before the statement period. Then you finish reconciling as usual.
 
 Statements in other layouts (older ones, bank accounts) aren't read yet; enter the date and balance by hand.
+
+## Categorizing
+
+**Uncategorized** (sidebar on desktop, a banner on the budget screen) lists every transaction without a category, with a suggestion learned from the register itself: the line's payee and memo are compared word by word with categorized transactions, rarer words counting more, and the category (or transfer account) with the clear majority wins. Clear suggestions start checked; weaker ones say "check" and start unchecked; lines nothing resembles stay blank. Picking a category for one line also sets the lines with the same description, and **Apply** saves the checked ones in one go. Statement imports use the same suggestions: lines added from a statement get a category when the suggestion is clear.
 
 ## Desktop (web)
 

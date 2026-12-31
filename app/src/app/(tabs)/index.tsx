@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { OptionPicker } from "../../components/pickers";
-import { PendingBanner, RemindersBanner } from "../../components/shared";
+import { PendingBanner, RemindersBanner, UncategorizedBanner } from "../../components/shared";
 import { Button, ErrorBox, Loading } from "../../components/ui";
 import { qs } from "../../lib/api";
 import { useApp, useFetch } from "../../lib/app-context";
@@ -80,6 +80,7 @@ export default function Budget() {
       <ScrollView refreshControl={<RefreshControl refreshing={r.loading} onRefresh={invalidate} tintColor={theme.brand} />} contentContainerStyle={{ paddingBottom: 60 }}>
         <PendingBanner />
         <RemindersBanner />
+        <UncategorizedBanner />
 
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingTop: 14 }}>
           <Pressable accessibilityRole="button" accessibilityLabel="‹" onPress={() => setMonth(shift(month, -1))} hitSlop={12} style={{ paddingHorizontal: 18 }}>

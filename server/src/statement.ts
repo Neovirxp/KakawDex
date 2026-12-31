@@ -1,4 +1,5 @@
 import type { DB } from "./db.js";
+import { buildSuggester, type Suggestion } from "./categorize.js";
 import { HttpError, requireAccount } from "./ledger.js";
 
 /**
@@ -208,6 +209,8 @@ export interface MatchedLine extends StatementLine {
   match: { id: number; date: string; payee: string | null; status: string } | null;
   /** For an unmatched cashback purchase: the same purchase already recorded in another account, if any. */
   elsewhere: { id: number; account_id: number; account: string; date: string; payee: string | null } | null;
+  /** For a line not yet in the account: the category its description had in the past, if it is clear. */
+  suggestion: Suggestion | null;
 }
 
 /**
@@ -228,7 +231,7 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
   const dist = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
   // Exact-date pairs first, so a near-duplicate amount a few days off doesn't steal another line's transaction.
   const order = parsed.lines.map((l, i) => i);
-  const result: MatchedLine[] = parsed.lines.map((l) => ({ ...l, payee: cleanDescription(l.description), match: null, elsewhere: null }));
+  const result: MatchedLine[] = parsed.lines.map((l) => ({ ...l, payee: cleanDescription(l.description), match: null, elsewhere: null, suggestion: null }));
   for (const pass of [0, 1, 3, 8]) {
     for (const i of order) {
       const line = result[i];
@@ -262,6 +265,10 @@ export function matchStatement(db: DB, accountId: number, parsed: ParsedStatemen
       usedElsewhere.add(hit.id);
       line.elsewhere = hit;
     }
+  }
+  const suggest = buildSuggester(db);
+  for (const line of result) {
+    if (!line.match) line.suggestion = suggest({ account_id: accountId, amount: line.amount, memo: line.payee });
   }
   return { ...parsed, lines: result, rewards: rewardsTarget(db, accountId, parsed, result) };
 }

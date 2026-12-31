@@ -13,6 +13,7 @@ const NAV = [
   { path: "/accounts", label: () => t.accounts, glyph: "$" },
   { path: "/schedules", label: () => t.schedules, glyph: "↻" },
   { path: "/reports", label: () => t.reports, glyph: "▤" },
+  { path: "/uncategorized", label: () => t.uncatTitle, glyph: "?" },
   { path: "/settings", label: () => t.settings, glyph: "⚙" },
 ] as const;
 
@@ -25,6 +26,8 @@ export function Sidebar() {
   const accounts = useFetch<{ accounts: Account[] }>("/accounts");
   const schedules = useFetch<{ schedules: Schedule[] }>("/schedules");
   const due = schedules.data?.schedules.filter((s) => s.status === "overdue" || s.status === "due").length ?? 0;
+  const uncategorized = useFetch<{ count: number }>("/transactions/uncategorized/count").data?.count ?? 0;
+  const badges: Record<string, number> = { "/schedules": due, "/uncategorized": uncategorized };
 
   const { sections, netWorth } = useMemo(() => {
     const active = (accounts.data?.accounts ?? []).filter((a) => a.active);
@@ -68,9 +71,15 @@ export function Sidebar() {
             >
               <Text style={{ color: active ? theme.brand : theme.muted, width: 24, fontWeight: "700" }}>{n.glyph}</Text>
               <Text style={{ color: theme.text, fontWeight: active ? "700" : "400", flex: 1 }}>{n.label()}</Text>
-              {n.path === "/schedules" && due ? (
-                <Text style={{ color: "#fff", backgroundColor: theme.negative, borderRadius: 9, minWidth: 18, textAlign: "center", fontSize: 11, fontWeight: "700", paddingHorizontal: 5, overflow: "hidden" }}>
-                  {due}
+              {badges[n.path] ? (
+                <Text
+                  style={{
+                    color: n.path === "/schedules" ? "#fff" : theme.text,
+                    backgroundColor: n.path === "/schedules" ? theme.negative : theme.chip,
+                    borderRadius: 9, minWidth: 18, textAlign: "center", fontSize: 11, fontWeight: "700", paddingHorizontal: 5, overflow: "hidden",
+                  }}
+                >
+                  {badges[n.path]}
                 </Text>
               ) : null}
             </Pressable>

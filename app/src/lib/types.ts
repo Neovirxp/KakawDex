@@ -154,3 +154,24 @@ export interface BudgetMonth {
   items: BudgetItem[];
   unbudgeted: { category_id: number; category: string; type: "expense" | "income"; actual: number; avg_3m: number }[];
 }
+
+export interface CategorySuggestion {
+  category_id: number | null;
+  transfer_account_id: number | null;
+  label: string;
+  confidence: "high" | "medium";
+  evidence: number;
+}
+
+export interface UncategorizedItem {
+  id: number;
+  account_id: number;
+  account_name: string;
+  date: string;
+  amount: number;
+  payee: string | null;
+  memo: string | null;
+  status: string;
+  split_count: number;
+  suggestion: CategorySuggestion | null;
+}

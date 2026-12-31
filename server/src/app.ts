@@ -38,6 +38,7 @@ import { budgetInput, budgetMonth, deleteBudget, listBudgets, monthParam, setBud
 import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule, listSchedules, scheduleInput, skipSchedule, updateSchedule } from "./schedules.js";
 import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
 import { matchStatement, parseStatement, pdfRows } from "./statement.js";
+import { categorizeInput, categorizeMany, countUncategorized, listUncategorized } from "./categorize.js";
 import { byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -213,6 +214,9 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
       .parse(req.query);
     return listTransactions(db, q);
   });
+  app.get("/transactions/uncategorized", async () => listUncategorized(db));
+  app.get("/transactions/uncategorized/count", async () => countUncategorized(db));
+  app.post("/transactions/categorize", async (req) => categorizeMany(db, categorizeInput.parse(req.body)));
   app.get("/transactions/:id", async (req, reply) => {
     const tx = getTransaction(db, idParam.parse(req.params).id);
     return tx ?? reply.code(404).send({ error: "transaction not found" });
