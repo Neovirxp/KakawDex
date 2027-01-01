@@ -199,3 +199,87 @@ export interface BalancesReport {
   holdings_estimated: boolean[];
   accounts: { id: number; name: string; kind: AccountKind; active: boolean; balances: number[] }[];
 }
+
+// --- custom (saved) reports ---------------------------------------------------------
+
+export type RangePreset =
+  | "this_month"
+  | "last_month"
+  | "this_quarter"
+  | "last_quarter"
+  | "ytd"
+  | "last_year"
+  | "last_12_months"
+  | "all"
+  | "custom";
+export interface RangeDef {
+  preset: RangePreset;
+  from?: string;
+  to?: string;
+}
+export interface CustomReportDefinition {
+  kind: "summary" | "comparison" | "transactions";
+  group_by: "category" | "payee";
+  interval: "none" | "month" | "quarter" | "year";
+  range: RangeDef;
+  range2?: RangeDef;
+  exclude_accounts: number[];
+  include_hidden: boolean;
+  /** Id 0 stands for "no category". */
+  categories: { mode: "include" | "exclude"; ids: number[] } | null;
+  payees: number[] | null;
+  sort: "name" | "amount" | "date" | "account";
+}
+export interface SavedReport {
+  id: number;
+  name: string;
+  definition: CustomReportDefinition;
+  source: string | null;
+  updated_at: string;
+}
+export interface ReportColumn {
+  key: string;
+  from: string;
+  to: string;
+}
+export interface ReportRow {
+  id: number | null;
+  name: string;
+  values: number[];
+  total: number;
+}
+export interface ReportSection {
+  key: "income" | "expense" | "uncategorized";
+  rows: ReportRow[];
+  totals: number[];
+  total: number;
+}
+export interface ReportLine {
+  transaction_id: number;
+  split_id: number;
+  date: string;
+  account_id: number;
+  account: string;
+  payee_id: number | null;
+  payee: string | null;
+  category_id: number | null;
+  category: string | null;
+  memo: string | null;
+  amount: number;
+}
+export type CustomReportResult =
+  | {
+      kind: "summary" | "comparison";
+      range: { from: string; to: string };
+      columns: ReportColumn[];
+      sections: ReportSection[];
+      net: { values: number[]; total: number };
+    }
+  | {
+      kind: "transactions";
+      range: { from: string; to: string };
+      groups: { key: string; name: string; lines: ReportLine[]; total: number }[];
+      total: number;
+      count: number;
+      truncated: boolean;
+    };

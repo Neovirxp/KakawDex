@@ -39,6 +39,16 @@ import { createSchedule, deleteSchedule, enterInput, enterSchedule, getSchedule,
 import { bulkStatusInput, finishInput, finishReconcile, reconcileQuery, reconcileState, setStatuses } from "./reconcile.js";
 import { matchStatement, parseStatement, pdfRows } from "./statement.js";
 import { categorizeInput, categorizeMany, countUncategorized, listUncategorized } from "./categorize.js";
+import {
+  createSavedReport,
+  customReportDefinition,
+  deleteSavedReport,
+  getSavedReport,
+  listSavedReports,
+  runCustomReport,
+  savedReportInput,
+  updateSavedReport,
+} from "./custom-reports.js";
 import { accountBalances, byPayee, cashflow, defaultRange, netWorth, spendingByCategory } from "./reports.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -274,6 +284,17 @@ export function buildApp(db: DB, config: Pick<Config, "token" | "corsOrigins"> &
   app.get("/reports/net-worth", async (req) => {
     const q = rangeQuery.extend({ include_hidden: z.enum(["true", "false"]).optional() }).parse(req.query);
     return netWorth(db, { ...range(q), include_hidden: q.include_hidden === "true" });
+  });
+
+  // A report built in the app, saved or not: the definition travels in the body.
+  app.post("/reports/custom", async (req) => runCustomReport(db, customReportDefinition.parse(req.body)));
+  app.get("/saved-reports", async () => ({ reports: listSavedReports(db) }));
+  app.get("/saved-reports/:id", async (req) => getSavedReport(db, idParam.parse(req.params).id));
+  app.post("/saved-reports", async (req, reply) => reply.code(201).send(createSavedReport(db, savedReportInput.parse(req.body))));
+  app.put("/saved-reports/:id", async (req) => updateSavedReport(db, idParam.parse(req.params).id, savedReportInput.parse(req.body)));
+  app.delete("/saved-reports/:id", async (req, reply) => {
+    deleteSavedReport(db, idParam.parse(req.params).id);
+    return reply.code(204).send();
   });
 
   return app;

@@ -53,6 +53,15 @@ python3 -I migration/import_budgets.py "/path/to/Your Data.quicken2017" data/kak
 
 It takes each category's Quicken target for the latest month up to today (`--month YYYY-MM` to choose another). Quicken budgets a parent as the total of it and its subcategories; KakawDex budgets a parent only for spending outside its budgeted subcategories, so parents get their total minus their subcategories' budgets. The preview prints both, plus income and expense totals to compare with Quicken.
 
+Saved reports ("My reports" in Quicken's Reports menu) come over the same way:
+
+```bash
+python3 -I migration/import_reports.py "/path/to/Your Data.quicken2017" data/kakawdex.db          # preview
+python3 -I migration/import_reports.py "/path/to/Your Data.quicken2017" data/kakawdex.db --apply  # import
+```
+
+Each becomes a report under **My reports**, with its type (summary, comparison, transactions), rows (categories or payees), columns per period, dates, accounts left out and category / payee selection. Running it again updates them instead of adding copies. Quicken stores relative date ranges ("year to date"…) as bare numbers; the preview says which ones it had to guess, so check them in the app.
+
 Requires Python 3.9+ and nothing else.
 
 ## Running the server
@@ -91,6 +100,9 @@ All amounts are integer cents. Every endpoint except `/health` needs `Authorizat
 | GET | `/transactions/uncategorized` | transactions with a split that has no category or transfer (reconcile adjustments excluded), each with a suggested category; `/transactions/uncategorized/count` for badges |
 | GET | `/budget/trend?month=YYYY-MM` | budgeted spending, budget and unbudgeted totals for the 12 months ending at `month` |
 | GET | `/reports/balances?from=&to=&account_id=&include_hidden=` | month-end balance of each account (or one) over the range, for charts |
+| POST | `/reports/custom` | run a report definition (summary / comparison / transactions, filters) and get its table |
+| GET, POST | `/saved-reports` | list or save report definitions |
+| GET, PUT, DELETE | `/saved-reports/:id` | one saved report |
 | GET | `/budget/:category_id?month=YYYY-MM` | one budget line: budget vs actual, the subcategories it covers, sub-budgets, the split lines behind it and the last 12 months |
 | POST | `/transactions/categorize` | `{items: [{id, category_id \| transfer_account_id}]}`: categorize single-split transactions, all or nothing |
 | GET | `/reports/spending?from=&to=&type=expense\|income&level=top\|leaf` | totals by category |
@@ -148,6 +160,10 @@ Like Quicken: open an account and choose **Reconcile**. Enter the statement's en
 On the reconcile screen, **Import statement (PDF)** reads a Mexican credit card statement in the standard (CONDUSEF) layout used by Citibanamex, HSBC and others: the cut-off date, the total balance owed and every movement. Each line is paired with a transaction you already have (same amount, close date); those get marked, and the ones missing can be added as cleared transactions, with the bank's description as the memo. Months-without-interest purchases are added once at full price, and their monthly installments are left out. A purchase paid with the card's cashback comes paired with the cashback credit; the pair nets to zero on the card, so it's left out too, and if the purchase is already recorded in another account (a separate cashback account, say) the review says where. When the statement has a cashback box (earned / expired / balance), the review offers to add what was earned as a deposit in the account where the card's cashback is tracked; it suggests the account those cashback purchases are recorded in and remembers the choice (`rewards_account_id` on the card, also set under **Rewards go to** when editing a credit card). A points box (Citibanamex Premia: opening points, earned / redeemed / expired / adjusted, closing points) is read too, only when the points add up, and valued in pesos at the rate the statement itself shows. If a deposit of exactly what was earned is already in that account near the cut-off (entered by hand), the review points it out and leaves the box unticked. On an account's first reconciliation it can also mark everything before the statement period. Then you finish reconciling as usual.
 
 Statements in other layouts (older ones, bank accounts) aren't read yet; enter the date and balance by hand.
+
+## My reports
+
+Besides the standard reports, **Reports → New report** builds your own, like Quicken's custom reports: a **summary** (categories or payees in rows, one total or a column per month, quarter or year), a **comparison** of two periods (with the difference and %), or a **list of transactions** (grouped by category, payee or account, or by date or amount). Dates can be relative (this month, year to date, last 12 months, all dates…) or fixed, and you can leave out accounts, include hidden ones, and pick categories (a category takes its subcategories with it) and payees. Transfers between your accounts never count. Tap a number to see the transactions behind it. **Save as…** keeps it under **My reports**.
 
 ## Categorizing
 

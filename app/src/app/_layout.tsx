@@ -43,6 +43,7 @@ function RootStack() {
         <Stack.Screen name="account/[id]" options={{ title: "" }} />
         <Stack.Screen name="report/[kind]" options={{ title: t.reports }} />
         <Stack.Screen name="report/transactions" options={{ title: t.transactions }} />
+        <Stack.Screen name="report/custom" options={{ title: t.reports }} />
         <Stack.Screen name="manage/accounts" options={{ ...narrow, title: t.manageAccounts }} />
         <Stack.Screen name="manage/account" options={{ ...form, title: t.editAccount }} />
         <Stack.Screen name="manage/categories" options={{ ...narrow, title: t.manageCategories }} />

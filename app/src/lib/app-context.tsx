@@ -93,18 +93,22 @@ export function useApp(): AppCtx {
   return c;
 }
 
-/** GETs `path` (null = skip) and refetches when the path or the data version changes. */
-export function useFetch<T>(path: string | null) {
+/**
+ * GETs `path` (null = skip), or POSTs `body` to it when one is given (for queries too big for a URL), and refetches
+ * when the path, the body or the data version changes.
+ */
+export function useFetch<T>(path: string | null, body?: unknown) {
   const { api, dataVersion } = useApp();
   const [nonce, setNonce] = useState(0);
-  const key = path ? `${path}#${dataVersion}#${nonce}` : null;
+  const bodyKey = body === undefined ? "" : JSON.stringify(body);
+  const key = path ? `${path}#${bodyKey}#${dataVersion}#${nonce}` : null;
   const [result, setResult] = useState<{ key: string; data?: T; error?: Error } | null>(null);
   const [lastData, setLastData] = useState<T | undefined>();
 
   useEffect(() => {
     if (!path || !key) return;
     let cancelled = false;
-    api<T>(path)
+    (bodyKey ? api<T>(path, { method: "POST", body: JSON.parse(bodyKey) }) : api<T>(path))
       .then((data) => {
         if (cancelled) return;
         setResult({ key, data });
@@ -116,7 +120,7 @@ export function useFetch<T>(path: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [api, path, key]);
+  }, [api, path, key, bodyKey]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   const current = result?.key === key ? result : null;

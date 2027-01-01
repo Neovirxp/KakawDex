@@ -8,7 +8,7 @@ import { formatCents } from "../lib/money";
 import { useTheme } from "../lib/theme";
 import type { Account, CategorySuggestion } from "../lib/types";
 import { AccountPicker } from "./pickers";
-import { Button, Card, Money, SectionTitle } from "./ui";
+import { Button, Card, Check, Money, SectionTitle } from "./ui";
 
 export interface StatementLine {
   date: string;
@@ -347,22 +347,3 @@ export function StatementReview({
   );
 }
 
-function Check({ checked }: { checked: boolean }) {
-  const theme = useTheme();
-  return (
-    <View
-      style={{
-        width: 20,
-        height: 20,
-        borderRadius: 5,
-        borderWidth: 1.5,
-        borderColor: checked ? theme.brand : theme.muted,
-        backgroundColor: checked ? theme.brand : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {checked ? <Text style={{ color: theme.brandText, fontSize: 13, fontWeight: "800", lineHeight: 15 }}>✓</Text> : null}
-    </View>
-  );
-}

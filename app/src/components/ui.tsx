@@ -143,3 +143,24 @@ const styles = StyleSheet.create({
   segment: { flex: 1, alignItems: "center", paddingVertical: 7, borderRadius: 8 },
   input: { minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
 });
+
+/** A checkbox mark (the row around it handles the press). */
+export function Check({ checked }: { checked: boolean }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        width: 20,
+        height: 20,
+        borderRadius: 5,
+        borderWidth: 1.5,
+        borderColor: checked ? theme.brand : theme.muted,
+        backgroundColor: checked ? theme.brand : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {checked ? <Text style={{ color: theme.brandText, fontSize: 13, fontWeight: "800", lineHeight: 15 }}>✓</Text> : null}
+    </View>
+  );
+}

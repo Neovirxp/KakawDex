@@ -68,7 +68,19 @@ CREATE TABLE IF NOT EXISTS reconciliations (
 CREATE INDEX IF NOT EXISTS idx_reconciliations_account ON reconciliations(account_id, statement_date);
 `;
 
+const SAVED_REPORTS_DDL = `
+CREATE TABLE IF NOT EXISTS saved_reports (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  definition  TEXT NOT NULL,                  -- JSON, see customReportDefinition in custom-reports.ts
+  source      TEXT UNIQUE,                    -- e.g. "quicken:743" for an imported report; NULL if made here
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
 function migrate(db: DB) {
+  db.exec(SAVED_REPORTS_DDL);
   db.exec(SCHEDULES_DDL);
   db.exec(BUDGETS_DDL);
   db.exec(RECONCILIATIONS_DDL);
