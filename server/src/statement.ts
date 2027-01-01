@@ -53,8 +53,18 @@ export interface ParsedStatement {
   lines: StatementLine[];
   /** The statement's own "Total cargos" / "Total abonos", and whether the parsed lines add up to them. */
   totals: { charges: number | null; credits: number | null; matches: boolean | null };
-  /** The card's cashback/rewards box ("Saldo ... generado / vencido / final"), in cents, when the statement has one. */
-  rewards: { earned: number; expired: number; balance: number | null } | null;
+  /**
+   * The card's cashback/rewards box, in cents, when the statement has one: HSBC's "Saldo ... generado / vencido /
+   * final", or a points box (Citibanamex Premia) converted to pesos at the bank's own rate, with the points kept too.
+   */
+  rewards: Rewards | null;
+}
+
+export interface Rewards {
+  earned: number;
+  expired: number;
+  balance: number | null;
+  points?: { earned: number; expired: number; balance: number };
 }
 
 /** Text rows of a PDF, top to bottom, each row's pieces left to right joined by a space. */
@@ -89,6 +99,42 @@ const CASHBACK = /USO DE SALDO .*CASHBACK/i;
 /** A row of the rewards box, e.g. "SALDO HSBC 2NOW GENERADO 824.93". */
 const REWARD_ROW = /^SALDO\b.*\b(GENERADO|VENCIDO|FINAL)\s+\$?\s*([\d,]+(?:\.\d{1,2})?)$/i;
 
+const INT = String.raw`(\d{1,3}(?:,\d{3})*|\d+)`;
+/** A points line of a points box: points and their value in pesos, e.g. "7,285 728.50". */
+const POINTS_VALUE = new RegExp(String.raw`^${INT}\s+([\d,]+\.\d{2})$`);
+/** The box's movements: earned, redeemed, expired, adjusted (labels are images in the PDF, only numbers remain). */
+const POINTS_MOVES = new RegExp(String.raw`^${INT}\s+${INT}\s+${INT}\s+-?${INT}$`);
+const int = (s: string) => Number(s.replace(/,/g, ""));
+
+/**
+ * Citibanamex's "PROGRAMAS DE BENEFICIOS DE LA TARJETA" box for points: the opening points and their value, the
+ * card number, the period's earned / redeemed / expired / adjusted points, and the closing points and value. It is
+ * only trusted when the points add up.
+ */
+function readPointsBox(rows: string[], from: number): Rewards | null {
+  const box = rows.slice(from + 1, from + 8);
+  const values = box.map((r) => r.match(POINTS_VALUE));
+  const opening = values.findIndex(Boolean);
+  const closing = values.findIndex((v, i) => v && i > opening + 1);
+  if (opening < 0 || closing < 0) return null;
+  const [, oPts, oValue] = values[opening]!;
+  const [, cPts, cValue] = values[closing]!;
+  const [open, close] = [int(oPts), int(cPts)];
+  // The card number also reads as four numbers; the movements are the row that adds up.
+  for (const row of box.slice(opening + 1, closing)) {
+    const m = row.match(POINTS_MOVES);
+    if (!m) continue;
+    const [earned, redeemed, expired, adj] = m.slice(1, 5).map(int);
+    const adjusted = row.includes("-") ? -adj : adj;
+    if (open + earned - redeemed - expired + adjusted !== close) continue;
+    const [pts, pesos] = close > 0 ? [close, cents(cValue)] : [open, cents(oValue)];
+    if (pts <= 0) return null;
+    const value = (n: number) => Math.round((n * pesos) / pts);
+    return { earned: value(earned), expired: value(expired), balance: cents(cValue), points: { earned, expired, balance: close } };
+  }
+  return null;
+}
+
 /** Each cashback credit pays for the closest purchase of the same amount made up to a week before it. */
 function pairCashback(lines: StatementLine[]) {
   const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 864e5;
@@ -111,6 +157,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
   let owed: number | null = null;
   let charges: number | null = null;
   const reward: { earned?: number; expired?: number; balance?: number } = {};
+  let pointsBox: Rewards | null = null;
   let credits: number | null = null;
   const lines: StatementLine[] = [];
   const hasDateOrMoney = (r: string | undefined) => !r || new RegExp(DATE).test(r) || new RegExp(MONEY).test(r);
@@ -132,6 +179,7 @@ export function parseStatement(rows: string[]): ParsedStatement {
     if (tc) charges = (charges ?? 0) + cents(tc[1]);
     const ta = row.match(new RegExp(String.raw`Total abonos\s*-?\s*${MONEY}`, "i"));
     if (ta) credits = (credits ?? 0) + cents(ta[1]);
+    if (!pointsBox && /PROGRAMAS DE BENEFICIOS/i.test(row)) pointsBox = readPointsBox(rows, r);
     const rw = row.match(REWARD_ROW);
     if (rw) {
       const key = ({ GENERADO: "earned", VENCIDO: "expired", FINAL: "balance" } as const)[rw[1].toUpperCase() as "GENERADO"];
@@ -182,7 +230,8 @@ export function parseStatement(rows: string[]): ParsedStatement {
     ending_balance: owed == null ? null : -owed,
     lines,
     totals: { charges, credits, matches },
-    rewards: reward.earned == null ? null : { earned: reward.earned, expired: reward.expired ?? 0, balance: reward.balance ?? null },
+    rewards:
+      reward.earned != null ? { earned: reward.earned, expired: reward.expired ?? 0, balance: reward.balance ?? null } : pointsBox,
   };
 }
 
@@ -299,6 +348,20 @@ function rewardsTarget(db: DB, accountId: number, parsed: ParsedStatement, lines
         .get(account.id) as { category_id: number } | undefined)
     : undefined;
   const booked = !!db.prepare("SELECT 1 FROM transactions WHERE client_id = ?").get(rewardsClientId(accountId, parsed.statement_date));
+  // Entered by hand before imports booked it: a deposit of exactly what was earned, from a week before the cut-off
+  // to a month after it.
+  const recorded =
+    account && !booked && parsed.rewards.earned > 0
+      ? ((db
+          .prepare(
+            `SELECT id, date FROM transactions WHERE account_id = ? AND amount = ?
+               AND date BETWEEN date(?, '-7 days') AND date(?, '+31 days')
+             ORDER BY abs(julianday(date) - julianday(?)) LIMIT 1`,
+          )
+          .get(account.id, parsed.rewards.earned, parsed.statement_date, parsed.statement_date, parsed.statement_date) as
+          | { id: number; date: string }
+          | undefined) ?? null)
+      : null;
   return {
     ...parsed.rewards,
     account_id: account?.id ?? null,
@@ -306,6 +369,7 @@ function rewardsTarget(db: DB, accountId: number, parsed: ParsedStatement, lines
     category_id: category?.category_id ?? null,
     client_id: rewardsClientId(accountId, parsed.statement_date),
     booked,
+    recorded,
   };
 }
 

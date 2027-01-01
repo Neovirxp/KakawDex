@@ -2,7 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, Switch, Text, View } from "react-native";
 import { DateField } from "../../components/DateField";
-import { OptionPicker } from "../../components/pickers";
+import { AccountPicker, OptionPicker } from "../../components/pickers";
 import { Button, ErrorBox, Field, Loading, PickerRow } from "../../components/ui";
 import { ApiError } from "../../lib/api";
 import { useApp, useFetch } from "../../lib/app-context";
@@ -21,10 +21,10 @@ export default function AccountScreen() {
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const account = r.data.accounts.find((a) => a.id === Number(id));
-  return account ? <AccountForm account={account} key={account.id} /> : <ErrorBox error={new Error("Not found")} />;
+  return account ? <AccountForm account={account} accounts={r.data.accounts} key={account.id} /> : <ErrorBox error={new Error("Not found")} />;
 }
 
-function AccountForm({ account }: { account?: Account }) {
+function AccountForm({ account, accounts = [] }: { account?: Account; accounts?: Account[] }) {
   const theme = useTheme();
   const { api, invalidate } = useApp();
   const [name, setName] = useState(account?.name ?? "");
@@ -34,6 +34,9 @@ function AccountForm({ account }: { account?: Account }) {
   const [opening, setOpening] = useState("");
   const [openingDate, setOpeningDate] = useState(iso(new Date()));
   const [picking, setPicking] = useState(false);
+  const [rewardsId, setRewardsId] = useState<number | null>(account?.rewards_account_id ?? null);
+  const [pickingRewards, setPickingRewards] = useState(false);
+  const rewardsName = accounts.find((a) => a.id === rewardsId)?.name;
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
   const nameError = name.trim() ? undefined : t.nameRequired;
@@ -45,7 +48,16 @@ function AccountForm({ account }: { account?: Account }) {
     setSaving(true);
     try {
       if (account) {
-        await api(`/accounts/${account.id}`, { method: "PATCH", body: { name: name.trim(), kind, active, notes: notes.trim() || null } });
+        await api(`/accounts/${account.id}`, {
+          method: "PATCH",
+          body: {
+            name: name.trim(),
+            kind,
+            active,
+            notes: notes.trim() || null,
+            ...(rewardsId !== account.rewards_account_id ? { rewards_account_id: rewardsId } : {}),
+          },
+        });
       } else {
         // Debts open with what you owe, so a positive amount typed for a card or loan is stored negative.
         const owed = kind === "credit" || kind === "liability";
@@ -93,6 +105,29 @@ function AccountForm({ account }: { account?: Account }) {
             error={touched && openingCents == null ? t.invalidAmount : undefined}
           />
           <DateField label={t.openingDate} value={openingDate} onChange={setOpeningDate} />
+        </>
+      ) : null}
+      {account && kind === "credit" ? (
+        <>
+          <PickerRow label={t.rewardsAccount} value={rewardsName ?? t.rewardsNone} onPress={() => setPickingRewards(true)} />
+          <Text style={{ color: theme.muted, fontSize: 12, marginTop: -4, marginBottom: 12 }}>
+            {t.rewardsAccountHint}
+            {rewardsId != null ? (
+              <Text onPress={() => setRewardsId(null)} style={{ color: theme.brand, fontWeight: "600" }} accessibilityRole="button">
+                {"  "}
+                {t.rewardsClear}
+              </Text>
+            ) : null}
+          </Text>
+          <AccountPicker
+            visible={pickingRewards}
+            onClose={() => setPickingRewards(false)}
+            accounts={accounts.filter((a) => a.id !== account.id)}
+            onPick={(a) => {
+              setRewardsId(a.id);
+              setPickingRewards(false);
+            }}
+          />
         </>
       ) : null}
       <Field label={t.notes} value={notes} onChangeText={setNotes} multiline />

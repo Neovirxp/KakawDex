@@ -22,11 +22,15 @@ export interface StatementLine {
   elsewhere: { id: number; account_id: number; account: string; date: string; payee: string | null } | null;
   suggestion: CategorySuggestion | null;
 }
-/** The statement's cashback box, and where KakawDex would book what was earned. */
+/** The statement's cashback or points box, and where KakawDex would book what was earned. */
 export interface StatementRewards {
   earned: number;
   expired: number;
   balance: number | null;
+  /** Set for a points box (e.g. Citibanamex Premia); the amounts above are the points' value in pesos. */
+  points?: { earned: number; expired: number; balance: number };
+  /** A deposit of what was earned already entered by hand in the rewards account. */
+  recorded?: { id: number; date: string } | null;
   account_id: number | null;
   account_name: string | null;
   category_id: number | null;
@@ -92,7 +96,8 @@ export function StatementReview({
   const [rewardsTo, setRewardsTo] = useState<{ id: number; name: string } | null>(
     rewards?.account_id ? { id: rewards.account_id, name: rewards.account_name ?? "" } : null,
   );
-  const [bookRewards, setBookRewards] = useState(!!rewards?.account_id);
+  const [bookRewards, setBookRewards] = useState(!!rewards?.account_id && !rewards.recorded);
+  const pts = rewards?.points;
   const [pickRewards, setPickRewards] = useState(false);
   const toMark = [
     ...found.filter((l) => l.match!.status === "uncleared").map((l) => l.match!.id),
@@ -145,7 +150,7 @@ export function StatementReview({
             account_id: rewardsTo.id,
             date: parsed.statement_date,
             payee: null,
-            memo: t.statementRewardsMemo(period),
+            memo: pts ? t.statementPointsMemo(pts.earned, period) : t.statementRewardsMemo(period),
             client_id: rewards.client_id,
             splits: [{ amount: rewards.earned, category_id: rewardsTo.id === rewards.account_id ? rewards.category_id : null }],
           },
@@ -157,7 +162,7 @@ export function StatementReview({
               account_id: rewardsTo.id,
               date: parsed.statement_date,
               payee: null,
-              memo: t.statementRewardsExpiredMemo(period),
+              memo: pts ? t.statementPointsExpiredMemo(pts.expired, period) : t.statementRewardsExpiredMemo(period),
               client_id: `${rewards.client_id}:expired`,
               splits: [{ amount: -rewards.expired }],
             },
@@ -280,26 +285,35 @@ export function StatementReview({
         ) : null}
         {rewards ? (
           <>
-            <SectionTitle>{t.statementRewards}</SectionTitle>
+            <SectionTitle>{pts ? t.statementPoints : t.statementRewards}</SectionTitle>
             <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 8 }}>
               <Pressable
                 onPress={() => (rewardsTo ? setBookRewards((v) => !v) : setPickRewards(true))}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: bookRewards && !!rewardsTo }}
-                accessibilityLabel={t.statementRewardsBook(formatCents(rewards.earned))}
+                accessibilityLabel={(pts ? t.statementPointsBook(pts.earned, formatCents(rewards.earned)) : t.statementRewardsBook(formatCents(rewards.earned)))}
               >
                 <Check checked={bookRewards && !!rewardsTo} />
               </Pressable>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: theme.text, fontSize: 14 }}>
-                  {t.statementRewardsBook(formatCents(rewards.earned))}{" "}
+                  {(pts ? t.statementPointsBook(pts.earned, formatCents(rewards.earned)) : t.statementRewardsBook(formatCents(rewards.earned)))}{" "}
                   <Text onPress={() => setPickRewards(true)} style={{ color: theme.brand, fontWeight: "700" }} accessibilityRole="button">
                     {rewardsTo ? rewardsTo.name : t.statementRewardsPick} ▾
                   </Text>
                 </Text>
                 <Text style={{ color: theme.muted, fontSize: 12 }}>
-                  {rewards.expired > 0 ? `${t.statementRewardsExpired(formatCents(rewards.expired))} ` : ""}
-                  {rewards.balance != null ? t.statementRewardsBalance(formatCents(rewards.balance)) : ""}
+                  {rewards.recorded && rewardsTo?.id === rewards.account_id
+                    ? `${t.statementRewardsRecorded(formatCents(rewards.earned), rewards.recorded.date)} `
+                    : ""}
+                  {rewards.expired > 0
+                    ? `${pts ? t.statementPointsExpired(pts.expired, formatCents(rewards.expired)) : t.statementRewardsExpired(formatCents(rewards.expired))} `
+                    : ""}
+                  {rewards.balance != null
+                    ? pts
+                      ? t.statementPointsBalance(pts.balance, formatCents(rewards.balance))
+                      : t.statementRewardsBalance(formatCents(rewards.balance))
+                    : ""}
                 </Text>
               </View>
             </View>

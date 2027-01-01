@@ -211,6 +211,39 @@ describe("POST /accounts/:id/statement", () => {
     expect((await call("PATCH", `/accounts/${card}`, { rewards_account_id: null })).body.rewards_account_id).toBeNull();
   });
 
+  it("reads a points box (labels are images, only numbers remain) at the bank's own peso value", async () => {
+    const box = (moves: string, closing = "7,285 728.50") => [
+      "Fecha de corte: 09-Oct-2026",
+      "PROGRAMAS DE BENEFICIOS DE LA TARJETA",
+      "2,735 273.50",
+      "1234 5678 9012 3456", // the card number: four numbers that don't add up
+      moves,
+      closing,
+      "SALDO SOBRE EL QUE SE CALCULARON LOS INTERESES DEL PERIODO",
+      "17-Sep-2026 17-Sep-2026 SU ABONO...GRACIAS - $7,347.13",
+    ];
+    const p = parseStatement(box("4550 0 0 0"));
+    expect(p.rewards).toEqual({ earned: 45500, expired: 0, balance: 72850, points: { earned: 4550, expired: 0, balance: 7285 } });
+    expect(p.lines).toHaveLength(1);
+    // Redeemed and expired points come out of the balance; expired ones are valued too.
+    expect(parseStatement(box("600 1,000 50 0", "2,285 228.50")).rewards).toEqual({
+      earned: 6000, expired: 500, balance: 22850, points: { earned: 600, expired: 50, balance: 2285 },
+    });
+    // Numbers that don't add up are not trusted.
+    expect(parseStatement(box("4500 0 0 0")).rewards).toBeNull();
+
+    // A deposit of what was earned, entered by hand near the cut-off, is pointed out so it isn't booked twice.
+    const premia = (await call("POST", "/accounts", { name: "Points", kind: "bank" })).body.id;
+    await call("PATCH", `/accounts/${card}`, { rewards_account_id: premia });
+    expect(matchStatement(db, card, p).rewards).toMatchObject({ account_id: premia, booked: false, recorded: null });
+    await call("POST", "/transactions", { account_id: premia, date: "2026-12-01", splits: [{ amount: 45500 }] }); // too late
+    await call("POST", "/transactions", { account_id: premia, date: "2026-10-07", splits: [{ amount: 45000 }] }); // other amounts
+    await call("POST", "/transactions", { account_id: premia, date: "2026-10-08", splits: [{ amount: 46000 }] });
+    expect(matchStatement(db, card, p).rewards!.recorded).toBeNull();
+    const hand = (await call("POST", "/transactions", { account_id: premia, date: "2026-10-05", splits: [{ amount: 45500 }] })).body.id;
+    expect(matchStatement(db, card, p).rewards!.recorded).toEqual({ id: hand, date: "2026-10-05" });
+  });
+
   it("gives an exact-date pair priority over an earlier line that is merely close", async () => {
     const tx = async (date: string) =>
       (await call("POST", "/transactions", { account_id: card, date, payee: "X", splits: [{ amount: -500 }] })).body.id as number;
